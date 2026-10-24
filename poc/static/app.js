@@ -1403,11 +1403,21 @@ async function reconcileSupervisedSession() {
   }
 }
 
+let previewRequestKey = '';
+let previewRequestStarted = 0;
 function refreshPreview() {
   if (['#deviceManagementDialog','#memberManagementDialog','#githubIdentityDialog','#teamManagementDialog','#projectManagementDialog'].some(id=>document.querySelector(id)?.open)) return;
   if (!accountReady || !state.device?.devices?.some(item => item.device_id === state.deviceId)) return;
   const preview = document.querySelector("#phonePreview");
   if (preview && state.deviceId) {
+    const device = state.device.devices.find(item => item.device_id === state.deviceId);
+    const key = JSON.stringify([accountEpoch, state.deviceId, device?.machine_position]);
+    // Reassigning src cancels a slow image before the browser can display it.
+    // New identities/stations replace it immediately; failed loads retry normally.
+    if (previewRequestKey === key && preview.getAttribute('src') && !preview.complete
+        && Date.now() - previewRequestStarted < 30000) return;
+    previewRequestKey = key;
+    previewRequestStarted = Date.now();
     preview.src = `/api/preview.jpg?device_id=${encodeURIComponent(state.deviceId)}&t=${Date.now()}`;
   }
 }

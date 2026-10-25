@@ -28,6 +28,14 @@ Microsoft 文档确认 `SetForegroundWindow` 受到前台权限限制；因此�
 
 ## 加载与回滚
 
-本批先提交本地源代码；本机 v2 候选已在独立临时目录准备，加载结果另行追加。公网后端、主线 v3 协议和卖家进程保持原状。加载时应保留原配置和原固定版本目录，沿用原交付 SQLite，核对无在途命令后只切换项目设备连接器。旧未知命令不能重放。
+源代码已提交 `210f297`。2026-10-25 20:49（Asia/Shanghai）核对云端无 Runtime 会话、无在途命令后，本机连接器加载 `21696e16e26a892a0f4fc6382c3be06f75b42599+station-210f297`，PID 2972。该版本是 v2 基准加两个模块补丁，不冒充整个开发分支部署；`PATCH_MANIFEST.json` 保存基准、补丁 commit 和两模块 SHA-256。原交付 SQLite 原地保留，自启任务仍为 `PhoneVisualAgent-DeviceConnector`。
+
+加载后日志已确认补丁 revision；Nginx 20:50 的连接器认证轮询返回 204。OpenCLI 只读核对网站为 local-owner 登录、机位按钮可用。网站仍显示历史二号选中值，不能当作本轮真实切换证据。卖家 main.exe 仍为原 PID 19812、原启动时间；没有操作其进程或执行手机/机位动作，真实切换验收等待明确授权。
+
+公网后端仍为 `/opt/phone-agent/releases/20261023-21696e1/poc`，没有重载公网或上线 v3。当前分支的远程代理观察失效处理只完成代码和离线验证，未部署公网。
+
+首次加载尝试因 PowerShell `File.Replace` 的空备份参数失败，catch 恢复原配置并启动旧连接器；之后只读核对曾被自动审批额度阻断。用户要求继续后，确认旧版本正常运行，改用经过路径校验的 Python 原子替换，完成上述加载。该失败属于加载命令错误，不是设备或协议失败。
+
+备份目录为 `%LOCALAPPDATA%/PhoneVisualAgent/connector`：`config.before-station-210f297.json` 和 `windows.before-station-210f297.sqlite3`；原基准固定版本目录未改动。
 
 回滚仅恢复本机连接器配置中的原版本路径和 revision，再重启该项目连接器；不得覆盖交付账本、改动 main.exe 或机械标定。真实网站 1→2→1 的按钮与画面匹配仍待验收。

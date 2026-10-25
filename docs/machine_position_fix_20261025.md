@@ -39,3 +39,13 @@ Microsoft 文档确认 `SetForegroundWindow` 受到前台权限限制；因此�
 备份目录为 `%LOCALAPPDATA%/PhoneVisualAgent/connector`：`config.before-station-210f297.json` 和 `windows.before-station-210f297.sqlite3`；原基准固定版本目录未改动。
 
 回滚仅恢复本机连接器配置中的原版本路径和 revision，再重启该项目连接器；不得覆盖交付账本、改动 main.exe 或机械标定。真实网站 1→2→1 的按钮与画面匹配仍待验收。
+
+## 单次二号验收：已获授权，浏览器请求仍待完成
+
+用户随后明确批准仅通过 OpenCLI 点击一次网站二号机位，不点击手机、不下压。操作前核对 local-owner 已登录、按钮可用、busy=false、session=null、控制端/相机在线；原生控制端截图为一号红色选中。
+
+已调用一次该网页按钮的 click，未重试。之后页面 busy=true，原生控制端仍为一号；云端和 Windows 交付账本均未出现本次新机位命令，最新仍为下午的历史命令 `dee1d8694371aae40d6a4e1a7f43dc41`。页面残留“已切换到2号”属于旧提示，不能作为本次成功证据。
+
+页面 visibility 为 hidden；OpenCLI 的用户绑定会话拒绝 tab select（`bound_tab_mutation_blocked`），不能由此工具直接切换该用户标签。额外一条使用原 API 封装、8 秒超时的只读设备查询在 15 秒后仍 pending，提示浏览器后台暂停/节流的可能，尚未证明具体原因。已请用户恢复并前置网站标签，保持不刷新、不再次点击。原请求仍可能在恢复后继续，后续必须先核对其结果，不得自动补发。
+
+本轮未证明切换通过，也未证明控制端执行失败。没有直接操作 main.exe、手机触点或下压。截图证据保存在本机 Temp 的 `station-switch-before-20261025.jpg` 和 `station-switch-pending-20261025.jpg`，不纳入公开仓库。

@@ -387,11 +387,12 @@ class RemoteRobotController(RobotController):
         self.store.enqueue(connector_id=self.connector_id, device_id=self.device_id, operation="request_stop", args={})
 
     def select_machine_position(self, machine_position: int) -> None:
+        self._machine_position_ready = False
+        self._remote_frame = None
+        self._remote_capture_id = None
         value = self._call("select_machine_position", machine_position=machine_position)
         self.machine_position = machine_position
         self._machine_position_ready = True
-        self._remote_frame = None
-        self._remote_capture_id = None
         return value
 
     def vision_tap_relative(self, x: int, y: int):

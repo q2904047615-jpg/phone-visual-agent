@@ -1,9 +1,6 @@
 """Routes: manual motion."""
 from __future__ import annotations
 
-import os
-import threading
-import webbrowser
 from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Request
 from agent.domain import DeviceTaskRegistryError
@@ -26,14 +23,6 @@ def start_manual_motion(
     if isinstance(shared.runtime, RuntimeUnavailable):
         raise HTTPException(status_code=503, detail=shared.runtime.startup_error)
     shared._MANUAL_MOTION_MONITOR.registry = shared.runtime.device_task_registry
-    # Keep startup notices ASCII-only so a Windows cp1252 stdout cannot fail
-    # the lifespan before the application is ready.
-    print(f"Phone Visual Agent web console: http://127.0.0.1:{shared._TRIAL_PORT}/", flush=True)
-    print("Local control token generated for the protected bootstrap page.", flush=True)
-    if os.environ.get("ROBOT_WEB_NO_BROWSER") != "1":
-        threading.Timer(
-            1.0, lambda: webbrowser.open(f"http://127.0.0.1:{shared._TRIAL_PORT}/")
-        ).start()
     try:
         shared.runtime.controller_for_device(body.device_id)
         profile = MotionProfile(

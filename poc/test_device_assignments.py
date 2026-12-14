@@ -8,7 +8,9 @@ import test_browser_identity as identity_fixture
 from agent.infrastructure.sqlite_control_plane_repository import SqliteControlPlaneRepository
 from local_agent_api_client import LocalAgentApiClient
 from agent.interfaces import website_access
-import web_app
+from web import accounts, common, preview, shared
+from fastapi import HTTPException
+import time
 
 
 class DeviceAssignmentTests(identity_fixture.BrowserIdentityTests):
@@ -23,15 +25,15 @@ class DeviceAssignmentTests(identity_fixture.BrowserIdentityTests):
             self.repo._connection.execute('INSERT INTO control_plane_principals VALUES(?,?,?,?)',(user,'local-org',role,'[]'))
         for user in ('local-owner','alice','admin','viewer'):
             self.tokens[user] = self.repo.issue_identity_session(organization_id='local-org',user_id=user)['principal_token']
-        for p in [patch.object(web_app,'_active_session_status',return_value=[]),
-                  patch.object(web_app.runtime.device_task_registry,'active_session',return_value=None),
-                  patch.object(web_app._GENERIC_START_TASKS,'active_for',return_value=None),
-                  patch.object(web_app._LUCKY_BAG_MONITOR,'list',return_value=[]),
-                  patch.object(web_app._QISHUI_AD_TEST_MONITOR,'list',return_value=[]),
-                  patch.object(web_app._MANUAL_MOTION_MONITOR,'list',return_value=[]),
-                  patch.object(web_app.runtime.capability_acceptance_manager,'snapshots',return_value=[]),
-                  patch.object(web_app.runtime.device_controllers,'descriptors',return_value=[{'device_id':self.device}]),
-                  patch.object(web_app.runtime,'controller_for_device',return_value=SimpleNamespace(device_status=lambda:{'busy':False}))]:
+        for p in [patch.object(common,'_active_session_status',return_value=[]),
+                  patch.object(shared.runtime.device_task_registry,'active_session',return_value=None),
+                  patch.object(shared._GENERIC_START_TASKS,'active_for',return_value=None),
+                  patch.object(shared._LUCKY_BAG_MONITOR,'list',return_value=[]),
+                  patch.object(shared._QISHUI_AD_TEST_MONITOR,'list',return_value=[]),
+                  patch.object(shared._MANUAL_MOTION_MONITOR,'list',return_value=[]),
+                  patch.object(shared.runtime.capability_acceptance_manager,'snapshots',return_value=[]),
+                  patch.object(shared.runtime.device_controllers,'descriptors',return_value=[{'device_id':self.device}]),
+                  patch.object(shared.runtime,'controller_for_device',return_value=SimpleNamespace(device_status=lambda:{'busy':False}))]:
             p.start(); self.addCleanup(p.stop)
 
     def auth(self, user='local-owner'):
@@ -46,7 +48,7 @@ class DeviceAssignmentTests(identity_fixture.BrowserIdentityTests):
         self.repo.claim_resource('session','old-owner-run',owner,device_id=self.device)
         first=self.assign('alice',0,'first',actor='admin')
         self.assertEqual(200,first.status_code,first.text)
-        with patch.object(web_app.runtime,'capture_preview',return_value=(b'jpg',False)) as capture:
+        with patch.object(shared.runtime,'capture_preview',return_value=(b'jpg',False)) as capture:
             self.assertEqual(403,self.client.get('/api/preview.jpg',params={'device_id':self.device},headers=self.auth()).status_code)
             capture.assert_not_called()
             self.assertEqual(200,self.client.get('/api/preview.jpg',params={'device_id':self.device},headers=self.auth('alice')).status_code)
@@ -76,7 +78,7 @@ class DeviceAssignmentTests(identity_fixture.BrowserIdentityTests):
 
     def test_idempotency_conflict_and_compare_and_swap(self):
         self.assertEqual(200,self.assign('alice',0,'repeat').status_code)
-        with patch.object(web_app,'_device_assignment_unavailable',return_value='device_has_active_work'):
+        with patch.object(accounts,'_device_assignment_unavailable',return_value='device_has_active_work'):
             response=self.assign('alice',0,'repeat')
         self.assertTrue(response.json()['idempotent_replay'])
         self.assertEqual(409,self.assign(None,0,'repeat').status_code)
@@ -94,10 +96,10 @@ class DeviceAssignmentTests(identity_fixture.BrowserIdentityTests):
 
     def test_active_and_paused_work_cannot_be_reassigned(self):
         for manager, method, value in [
-            (web_app,'_active_session_status',[{'device_id':self.device,'status':'recovery_required'}]),
-            (web_app._GENERIC_START_TASKS,'active_for',{'status':'queued'}),
-            (web_app._LUCKY_BAG_MONITOR,'list',[SimpleNamespace(profile=SimpleNamespace(device_id=self.device),status='paused')]),
-            (web_app.runtime.capability_acceptance_manager,'snapshots',[{'device_id':self.device,'session':{'status':'awaiting_confirmation'}}])]:
+            (common,'_active_session_status',[{'device_id':self.device,'status':'recovery_required'}]),
+            (shared._GENERIC_START_TASKS,'active_for',{'status':'queued'}),
+            (shared._LUCKY_BAG_MONITOR,'list',[SimpleNamespace(profile=SimpleNamespace(device_id=self.device),status='paused')]),
+            (shared.runtime.capability_acceptance_manager,'snapshots',[{'device_id':self.device,'session':{'status':'awaiting_confirmation'}}])]:
             with self.subTest(method=method), patch.object(manager,method,return_value=value):
                 result=self.assign('alice',0,'busy-'+method)
                 self.assertEqual(409,result.status_code,result.text)
@@ -107,7 +109,7 @@ class DeviceAssignmentTests(identity_fixture.BrowserIdentityTests):
         entered,release=Event(),Event()
         def capture(*args,**kwargs):
             entered.set(); self.assertTrue(release.wait(5)); return b'jpg',False
-        with patch.object(web_app.runtime,'capture_preview',side_effect=capture), ThreadPoolExecutor() as pool:
+        with patch.object(shared.runtime,'capture_preview',side_effect=capture), ThreadPoolExecutor() as pool:
             future=pool.submit(self.client.get,'/api/preview.jpg',params={'device_id':self.device},headers=self.auth())
             try:
                 self.assertTrue(entered.wait(5))
@@ -132,8 +134,8 @@ class DeviceAssignmentTests(identity_fixture.BrowserIdentityTests):
         request=Request({'type':'http','method':'GET','path':'/api/preview.mjpg',
             'query_string':b'device_id=device-local-01','headers':[(k.lower().encode(),v.encode()) for k,v in self.auth().items()],
             'route':SimpleNamespace(path='/api/preview.mjpg')})
-        with patch.object(web_app.runtime,'capture_preview',return_value=(b'frame',False)) as capture, patch.object(web_app.time,'sleep'):
-            response=web_app.preview_mjpg(self.device,request)
+        with patch.object(shared.runtime,'capture_preview',return_value=(b'frame',False)) as capture, patch.object(time,'sleep'):
+            response=preview.preview_mjpg(self.device,request)
             async def run():
                 first=await anext(response.body_iterator)
                 self.assertIn(b'frame',first)
@@ -141,7 +143,7 @@ class DeviceAssignmentTests(identity_fixture.BrowserIdentityTests):
                 with self.assertRaises(StopAsyncIteration): await anext(response.body_iterator)
             asyncio.run(run())
             self.assertEqual(1,capture.call_count)
-            with self.assertRaises(web_app.HTTPException) as failure:
+            with self.assertRaises(HTTPException) as failure:
                 with website_access.device_access(self.repo,request,{self.device}):
                     self.fail('Old ownership reached dispatch')
             self.assertEqual(403,failure.exception.status_code)

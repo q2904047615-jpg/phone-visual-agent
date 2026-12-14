@@ -14,6 +14,8 @@ import httpx
 from fastapi.testclient import TestClient
 
 import web_app
+from web import shared
+from agent.infrastructure import ExternalIdentityProviderRegistry
 from agent.infrastructure.github_oauth_provider import (
     ExternalIdentityMappingNotFound,
     ExternalIdentityProviderUnavailable,
@@ -180,10 +182,10 @@ class GitHubOAuthControlPlaneRegressionTests(unittest.TestCase):
                 mapping_resolver=repository.github_identity,
                 transport=httpx.MockTransport(handler),
             )
-            registry = web_app.ExternalIdentityProviderRegistry()
+            registry = ExternalIdentityProviderRegistry()
             registry.register(provider)
-            with patch.object(web_app.runtime, "control_plane_repository", repository), \
-                 patch.object(web_app, "control_plane_identity_registry", registry), \
+            with patch.object(shared.runtime, "control_plane_repository", repository), \
+                 patch.object(shared, "control_plane_identity_registry", registry), \
                  patch.dict(os.environ, {"ROBOT_WEB_NO_BROWSER": "1"}):
                 with TestClient(web_app.app, base_url='http://127.0.0.1') as client:
                     issued = client.post(
@@ -229,15 +231,15 @@ class GitHubOAuthControlPlaneRegressionTests(unittest.TestCase):
                 mapping_resolver=repository.github_identity,
                 transport=httpx.MockTransport(handler),
             )
-            registry = web_app.ExternalIdentityProviderRegistry()
+            registry = ExternalIdentityProviderRegistry()
             registry.register(provider)
-            with patch.object(web_app.runtime, "control_plane_repository", repository), \
-                 patch.object(web_app, "control_plane_identity_registry", registry), \
+            with patch.object(shared.runtime, "control_plane_repository", repository), \
+                 patch.object(shared, "control_plane_identity_registry", registry), \
                  patch.dict(os.environ, {"ROBOT_WEB_NO_BROWSER": "1"}):
                 with TestClient(web_app.app, base_url='http://127.0.0.1') as client:
                     start = client.get(
                         "/api/control-plane/auth/github/start",
-                        headers={"Origin": "http://127.0.0.1", "X-Control-Token": web_app.CONTROL_TOKEN},
+                        headers={"Origin": "http://127.0.0.1", "X-Control-Token": shared.CONTROL_TOKEN},
                     )
                     self.assertEqual(200, start.status_code, start.text)
                     start_data = start.json()["data"]

@@ -10,7 +10,7 @@ import test_browser_identity as identity_fixture
 from agent.interfaces import website_access
 from agent.infrastructure.sqlite_control_plane_repository import SqliteControlPlaneRepository
 from local_agent_api_client import LocalAgentApiClient
-import web_app
+from web import accounts, common
 
 
 class OrganizationMemberTests(unittest.TestCase):
@@ -24,8 +24,8 @@ class OrganizationMemberTests(unittest.TestCase):
             self.repo._connection.execute('INSERT INTO control_plane_principals VALUES(?,?,?,?)', (user,'local-org',role,'[]'))
         for user in ('local-owner','alice','admin','viewer'):
             self.tokens[user] = self.repo.issue_identity_session(organization_id='local-org',user_id=user)['principal_token']
-        for p in [patch.object(web_app, '_active_session_status', return_value=[]),
-                  patch.object(web_app, '_device_assignment_unavailable', return_value='')]:
+        for p in [patch.object(common, '_active_session_status', return_value=[]),
+                  patch.object(accounts, '_device_assignment_unavailable', return_value='')]:
             p.start(); self.addCleanup(p.stop)
 
     def auth(self, actor='local-owner', key='write'):
@@ -117,7 +117,7 @@ class OrganizationMemberTests(unittest.TestCase):
     def test_busy_member_cannot_be_disabled_and_retry_does_not_lose_history(self):
         principal=self.repo.authenticate_identity_session(self.tokens['alice'])
         self.repo.claim_resource('session','paused-run',principal,device_id='device-local-01')
-        with patch.object(web_app,'_active_session_status',return_value=[{'session_id':'paused-run','device_id':'device-local-01'}]):
+        with patch.object(common,'_active_session_status',return_value=[{'session_id':'paused-run','device_id':'device-local-01'}]):
             r=self.update(status='disabled')
             self.assertEqual(409,r.status_code,r.text)
             self.assertEqual('member_has_active_work',r.json()['detail']['code'])
@@ -164,7 +164,7 @@ class OrganizationMemberTests(unittest.TestCase):
         state=identity_fixture.BrowserIdentityTests.start(self)
         callback=identity_fixture.BrowserIdentityTests.complete(self,state)
         self.assertEqual('/?login_error=principal_disabled',callback.headers['location'])
-        self.assertIsNone(self.client.cookies.get(web_app._BROWSER_SESSION_COOKIE))
+        self.assertIsNone(self.client.cookies.get(accounts._BROWSER_SESSION_COOKIE))
 
     def test_required_fields_and_official_sdk(self):
         for body in [{'role':'viewer','status':'active'}, {'role':'viewer','status':'active','expected_revision':True}]:

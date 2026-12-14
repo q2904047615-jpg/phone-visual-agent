@@ -185,7 +185,7 @@ def evaluate_device_registry(path: Path, *, real_evidence: bool = False) -> GARe
         ReadinessCheck("api_sdk", "pass", "API/SDK 版本、幂等、错误封套、主体会话、撤销、GitHub OAuth 映射和本机读写路由已验证。",
                        ("poc/test_control_plane_contract.py", "poc/test_control_plane_api.py", "poc/test_github_oauth_provider.py", "docs/control_plane_offline_contract.md")),
         ReadinessCheck("version_rollback", "pass", "平台发布版本账本、活动任务阻断、目标版本已加载校验和显式提交回滚合同已接入；不会自动改写 Git 工作树。",
-                       ("poc/test_runtime_quota_billing.py", "poc/web_app.py")),
+                       ("poc/test_runtime_quota_billing.py", "poc/web/accounts.py")),
     )
     return GAReadinessReport(
         protocol_version=GA_READINESS_PROTOCOL,

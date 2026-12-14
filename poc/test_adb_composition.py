@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
 import web_app
+from web import shared
+from agent.bootstrap.runtime import Runtime
 from agent.infrastructure.adb_keyboard_transport import (
     ADB_KEYBOARD_RUNTIME_REGISTRY_VERSION, AdbKeyboardRuntimeRegistry,
 )
@@ -41,18 +43,18 @@ class AdbKeyboardCompositionTests(unittest.TestCase):
             controllers = {device_id: MockRobotController(device_id=device_id)
                 for device_id in ("device-local-01", "device-local-02", "device-local-03")}
             with (
-                patch.object(web_app.runtime, "adb_keyboard_runtime", registry),
-                patch.object(web_app.runtime, "_app_launchers", {}),
-                patch.object(web_app.runtime, "app_package_registry_path", app_registry),
-                patch.object(web_app.runtime, "controller_for_device", side_effect=controllers.__getitem__),
-                patch.object(web_app.runtime.vision_provider, "status", return_value={"configured": True}),
+                patch.object(shared.runtime, "adb_keyboard_runtime", registry),
+                patch.object(shared.runtime, "_app_launchers", {}),
+                patch.object(shared.runtime, "app_package_registry_path", app_registry),
+                patch.object(shared.runtime, "controller_for_device", side_effect=controllers.__getitem__),
+                patch.object(shared.runtime.vision_provider, "status", return_value={"configured": True}),
             ):
                 for device_id, controller in controllers.items():
                     with self.subTest(device_id=device_id):
-                        web_app._require_agent_device_ready(device_id)
+                        shared._require_agent_device_ready(device_id)
                         adapters = (
-                            web_app.runtime.universal_agent_orchestrator.adapter_factory(device_id),
-                            web_app.runtime.capability_trial_orchestrator(controller, "long_press")
+                            shared.runtime.universal_agent_orchestrator.adapter_factory(device_id),
+                            shared.runtime.capability_trial_orchestrator(controller, "long_press")
                                 .adapter_factory(device_id),
                         )
                         for index, adapter in enumerate(adapters):
@@ -87,7 +89,7 @@ class AdbKeyboardCompositionTests(unittest.TestCase):
         mouse_event.assert_not_called()
 
     def test_main_and_capability_adapters_receive_same_device_transport(self) -> None:
-        device_id = web_app.runtime.device_controllers.default_device_id
+        device_id = shared.runtime.device_controllers.default_device_id
         transport = object()
         controller = MockRobotController(device_id=device_id)
         main_adapter = object()
@@ -95,17 +97,17 @@ class AdbKeyboardCompositionTests(unittest.TestCase):
 
         with (
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "text_transport_for_device",
                 return_value=transport,
             ) as transport_for_device,
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "controller_for_device",
                 return_value=controller,
             ),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "app_launcher_for_device",
                 return_value=None,
             ),
@@ -114,7 +116,7 @@ class AdbKeyboardCompositionTests(unittest.TestCase):
                 return_value=main_adapter,
             ) as adapter_factory,
         ):
-            built_main = web_app.runtime.universal_agent_orchestrator.adapter_factory(
+            built_main = shared.runtime.universal_agent_orchestrator.adapter_factory(
                 device_id
             )
 
@@ -125,7 +127,7 @@ class AdbKeyboardCompositionTests(unittest.TestCase):
 
         with (
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "text_transport_for_device",
                 return_value=transport,
             ) as capability_transport_for_device,
@@ -134,7 +136,7 @@ class AdbKeyboardCompositionTests(unittest.TestCase):
                 return_value=capability_adapter,
             ) as capability_adapter_factory,
         ):
-            orchestrator = web_app.runtime.capability_trial_orchestrator(
+            orchestrator = shared.runtime.capability_trial_orchestrator(
                 controller,
                 "long_press",
             )
@@ -153,7 +155,7 @@ class AdbKeyboardCompositionTests(unittest.TestCase):
 
     def test_runtime_lifecycle_has_no_companion_bridge_and_stops_controller(self) -> None:
         events: list[str] = []
-        runtime = web_app.Runtime.__new__(web_app.Runtime)
+        runtime = Runtime.__new__(Runtime)
         runtime.controller = SimpleNamespace(
             request_stop=lambda: events.append("controller:stop")
         )
@@ -175,6 +177,7 @@ class AdbKeyboardCompositionTests(unittest.TestCase):
         root = Path(__file__).resolve().parent
         sources = "\n".join((root / relative).read_text(encoding="utf-8") for relative in (
             "web_app.py",
+            *(f"web/{path.name}" for path in sorted((root / "web").glob("*.py"))),
             "agent/infrastructure/generic_action_adapter.py",
             "agent/infrastructure/generic_scene_observer.py",
         ))

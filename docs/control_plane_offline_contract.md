@@ -1,6 +1,6 @@
 # Control Plane 合同与本机线上接入（2026-10-14）
 
-本文件记录 GA 控制面的合同。领域实现位于 `poc/agent/domain/control_plane.py`，持久化实现位于 `poc/agent/infrastructure/sqlite_control_plane_repository.py`，HTTP 路由位于 `poc/web_app.py`。
+本文件记录 GA 控制面的合同。领域实现位于 `poc/agent/domain/control_plane.py`，持久化实现位于 `poc/agent/infrastructure/sqlite_control_plane_repository.py`，HTTP 路由位于 `poc/web/accounts.py`（由 `poc/web_app.py` 挂载）。
 
 ## 范围
 

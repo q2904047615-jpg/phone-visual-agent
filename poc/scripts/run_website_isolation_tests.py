@@ -15,7 +15,7 @@ def main():
         from agent.infrastructure import robot_controller
         original_output = robot_controller.WEB_OUTPUT_DIR
         robot_controller.WEB_OUTPUT_DIR = Path(directory)
-        import web_app
+        from web import shared
         robot_controller.WEB_OUTPUT_DIR = original_output
         try:
             suite = unittest.defaultTestLoader.discover('.', pattern='test_*.py') if '--full' in sys.argv else unittest.TestSuite([
@@ -31,8 +31,8 @@ def main():
             result = unittest.TextTestRunner(verbosity=2).run(suite)
             return 0 if result.wasSuccessful() else 1
         finally:
-            web_app.runtime.agent_session_repository.close()
-            web_app.runtime.control_plane_repository.close()
+            shared.runtime.agent_session_repository.close()
+            shared.runtime.control_plane_repository.close()
 
 
 if __name__ == '__main__':

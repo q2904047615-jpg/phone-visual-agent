@@ -16,13 +16,13 @@ import time
 import unittest
 from unittest.mock import patch
 from agent.infrastructure import device_runtime_resources as resource_module
-import web_app
+from web import shared
 
 
 class DeviceControllerRegistryTests(unittest.TestCase):
     def test_default_real_device_advertises_only_actions_with_live_evidence(self) -> None:
         registry = DeviceControllerRegistry(
-            web_app.DEVICE_REGISTRY_PATH,
+            shared.DEVICE_REGISTRY_PATH,
             promotable_actions=PROMOTABLE_ACTION_KINDS,
             mock=False,
         )

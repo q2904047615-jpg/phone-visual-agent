@@ -136,7 +136,7 @@ App 内部操作继续完全使用当前视觉闭环和机械臂。
 - `agent/domain/` 定义轻量目标、当前 UI scene、canonical action、Controller 硬校验、瞬时 typed 文字事务及设备/会话/风险不变量；
 - `agent/application/` 管理整任务及实际执行历史，把 Model Gateway scene/input/decision 交给 Planner 封装为 ToolIntent，并编排一次观察、一次执行和下一张截图；
 - `agent/infrastructure/` 提供 Model Gateway provider（当前可用 Qwen）、场景观察、单动作执行 adapter、Robot/Replay 执行、设备独占、文件系统证据持久化、相机/动作协调、标定/方向门和设备控制器注册表；
-- `web_app.py` 保留 HTTP/Pydantic 转换与组合根职责。
+- `web_app.py` 是入口和组合根，HTTP/Pydantic 转换在 `web/` 的路由模块里，共享对象在 `web/shared.py`。
 
 正式运行不存在 selector、动作后 replan、持久视觉/输入 lineage、decision cache、scene-only decision
 回退或第二完成裁决。不得为目录整齐增加转发包装、兼容开关或第二套权威。

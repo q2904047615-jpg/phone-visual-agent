@@ -53,6 +53,8 @@ class FixedAppRetirementTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.web_app = importlib.import_module("web_app")
+        cls.shared = importlib.import_module("web.shared")
+        cls.devices = importlib.import_module("web.devices")
 
     def test_formal_openapi_has_no_fixed_app_routes(self) -> None:
         paths = set(self.web_app.app.openapi()["paths"])
@@ -94,7 +96,7 @@ class FixedAppRetirementTests(unittest.TestCase):
                 self.assertNotIn(retired, text)
 
     def test_runtime_has_no_fixed_app_workers_or_stores(self) -> None:
-        runtime = self.web_app.runtime
+        runtime = self.shared.runtime
         for attribute in (
             "store",
             "worker",
@@ -125,7 +127,7 @@ class FixedAppRetirementTests(unittest.TestCase):
         self.assertEqual([], json.loads(completed.stdout.strip()))
 
     def test_device_contract_reports_single_current_authority(self) -> None:
-        payload = self.web_app.device()
+        payload = self.devices.device()
         self.assertNotIn("readiness", payload)
         self.assertTrue(all("readiness" not in item for item in payload["devices"]))
         architecture = payload["execution_architecture"]
@@ -148,17 +150,17 @@ class FixedAppRetirementTests(unittest.TestCase):
         }
         with (
             patch.object(
-                self.web_app.runtime,
+                self.shared.runtime,
                 "controller_for_device",
                 return_value=controller,
             ),
             patch.object(
-                self.web_app.runtime.vision_provider,
+                self.shared.runtime.vision_provider,
                 "status",
                 return_value={"configured": True},
             ),
         ):
-            self.web_app._require_supervised_device_ready("device-local-01")
+            self.shared._require_supervised_device_ready("device-local-01")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,8 @@ import test_browser_identity as fixture
 from agent.infrastructure.github_oauth_provider import GitHubOAuthProvider, GitHubOAuthConfigurationError
 from agent.infrastructure.sqlite_control_plane_repository import SqliteControlPlaneRepository
 from local_agent_api_client import LocalAgentApiClient
-import web_app
+from web import accounts, shared
+from agent.infrastructure import ExternalIdentityProviderRegistry
 
 
 class GitHubIdentityManagementTests(unittest.TestCase):
@@ -40,8 +41,8 @@ class GitHubIdentityManagementTests(unittest.TestCase):
         self.provider=GitHubOAuthProvider(client_id='test-client',client_secret='test-secret',
             mapping_resolver=self.repo.github_identity,transport=httpx.MockTransport(upstream))
         self.addCleanup(self.provider.close)
-        registry=web_app.ExternalIdentityProviderRegistry();registry.register(self.provider)
-        p=patch.object(web_app,'control_plane_identity_registry',registry);p.start();self.addCleanup(p.stop)
+        registry=ExternalIdentityProviderRegistry();registry.register(self.provider)
+        p=patch.object(shared,'control_plane_identity_registry',registry);p.start();self.addCleanup(p.stop)
 
     def auth(self,actor='local-owner',key='write'):
         return {**self.headers,'X-Control-Plane-Token':self.tokens[actor],'Idempotency-Key':key}
@@ -58,7 +59,7 @@ class GitHubIdentityManagementTests(unittest.TestCase):
         self.assertEqual('/?login=success',callback.headers['location'])
         status=fixture.BrowserIdentityTests.status(self)
         self.assertEqual('alice',status.json()['data']['session']['user_id'])
-        token=self.client.cookies.get(web_app._BROWSER_SESSION_COOKIE)
+        token=self.client.cookies.get(accounts._BROWSER_SESSION_COOKIE)
         principal=self.repo.authenticate_identity_session(token)
         self.repo.claim_resource('session','private-history',principal,device_id='device-local-01')
         self.assertEqual(200,self.link(user=None,revision=1,key='unlink').status_code)

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import web_app
+from web import shared
 from test_support.web_platform import _BaseApiEndToEndTests
 
 
@@ -69,7 +69,7 @@ class QishuiAdTestWebTests(_BaseApiEndToEndTests):
 
     def test_start_observe_and_end_confirmation_routes(self):
         fake = _FakeMonitor()
-        with patch.object(web_app, "_QISHUI_AD_TEST_MONITOR", fake):
+        with patch.object(shared, "_QISHUI_AD_TEST_MONITOR", fake):
             started = self.client.post(
                 "/api/features/qishui-ad-test/start",
                 headers=self.headers,

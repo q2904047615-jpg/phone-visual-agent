@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 import test_browser_identity as identity_fixture
 from agent.interfaces import website_access
 import web_app
+from web import accounts, agent_sessions, preview, shared
+import time
 
 
 class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
@@ -36,7 +38,7 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
 
     def test_own_session_read_and_cross_user_reads_never_enter_runtime(self):
         session=SimpleNamespace(snapshot=lambda: {'session_id':'private-run','goal':'alice-private-goal'},run_dir=__import__('pathlib').Path('private'))
-        with patch.object(web_app,'_require_generic_supervised_session',return_value=session) as require:
+        with patch.object(agent_sessions,'_require_generic_supervised_session',return_value=session) as require:
             route='/api/agent/generic-supervised/private-run'
             own=self.route_client.get(route,headers=self.auth('alice'))
             self.assertEqual(200,own.status_code,own.text)
@@ -49,7 +51,7 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
             require.assert_not_called()
 
     def test_anonymous_preview_and_cross_device_write_never_touch_hardware(self):
-        with patch.object(web_app.runtime,'capture_preview') as capture, patch.object(web_app.runtime,'controller_for_device') as controller:
+        with patch.object(shared.runtime,'capture_preview') as capture, patch.object(shared.runtime,'controller_for_device') as controller:
             for user in (None,'bob','other-owner'):
                 headers=self.auth(user) if user else self.headers
                 response=self.route_client.get('/api/preview.jpg?device_id=alice-device',headers=headers)
@@ -79,19 +81,19 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
 
     def test_github_cookie_protects_business_routes_and_logout_revokes_them(self):
         self.complete(self.start())
-        cookie = self.client.cookies.get(web_app._BROWSER_SESSION_COOKIE)
-        self.assertTrue(any(c.path == '/api' and c.name == web_app._BROWSER_SESSION_COOKIE for c in self.client.cookies.jar))
+        cookie = self.client.cookies.get(accounts._BROWSER_SESSION_COOKIE)
+        self.assertTrue(any(c.path == '/api' and c.name == accounts._BROWSER_SESSION_COOKIE for c in self.client.cookies.jar))
         principal=self.repo.authenticate_identity_session(cookie)
         self.repo.claim_resource('session','cookie-owned',principal,device_id='device-local-01')
         session=SimpleNamespace(snapshot=lambda: {'session_id':'cookie-owned'},run_dir=__import__('pathlib').Path('private'))
-        with patch.object(web_app,'_require_generic_supervised_session',return_value=session):
+        with patch.object(agent_sessions,'_require_generic_supervised_session',return_value=session):
             self.assertEqual(200,self.client.get('/api/agent/generic-supervised/cookie-owned',headers=self.headers).status_code)
             self.assertEqual(401,self.client.get('/api/agent/generic-supervised/cookie-owned',headers={**self.headers,'X-Control-Plane-Token':'invalid'}).status_code)
             self.assertEqual(200,self.client.post('/api/control-plane/auth/browser-logout',headers=self.headers).status_code)
             self.assertEqual(401,self.client.get('/api/agent/generic-supervised/cookie-owned',headers=self.headers).status_code)
 
     def test_no_devices_returns_empty_status_and_stop_never_touches_others(self):
-        with patch.object(web_app.runtime,'controller_for_device') as controller, patch.object(web_app.runtime.controller,'device_status') as status:
+        with patch.object(shared.runtime,'controller_for_device') as controller, patch.object(shared.runtime.controller,'device_status') as status:
             response=self.client.get('/api/device',headers=self.auth('bob'))
             self.assertEqual(200,response.status_code,response.text)
             self.assertEqual([],response.json()['devices'])
@@ -105,7 +107,7 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
         bob=self.repo.authenticate_identity_session(self.identities['bob'])
         self.repo.claim_resource('trial','alice-trial',alice,device_id='alice-device')
         self.repo.claim_resource('trial','bob-trial',bob,device_id='bob-device')
-        with patch.object(web_app.runtime.capability_acceptance_manager,'snapshots',return_value=[
+        with patch.object(shared.runtime.capability_acceptance_manager,'snapshots',return_value=[
             {'trial_id':'alice-trial','goal':'alice-only'},{'trial_id':'bob-trial','goal':'bob-private'}]):
             response=self.client.get('/api/capability-acceptance',headers=self.auth('alice'))
             self.assertEqual([{'trial_id':'alice-trial','goal':'alice-only'}],response.json()['trials'])
@@ -119,7 +121,7 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
     def test_viewer_cannot_write_or_restart_but_can_read_own_data(self):
         viewer=self.repo.authenticate_identity_session(self.identities['viewer'])
         self.repo.claim_resource('session','viewer-task',viewer)
-        with patch.object(web_app,'_require_generic_supervised_session',return_value=SimpleNamespace(snapshot=lambda:{'session_id':'viewer-task'},run_dir=__import__('pathlib').Path('private'))):
+        with patch.object(agent_sessions,'_require_generic_supervised_session',return_value=SimpleNamespace(snapshot=lambda:{'session_id':'viewer-task'},run_dir=__import__('pathlib').Path('private'))):
             self.assertEqual(200,self.client.get('/api/agent/generic-supervised/viewer-task',headers=self.auth('viewer')).status_code)
         for path in ('/api/agent/generic-supervised/start','/api/session/reload'):
             response=self.client.post(path,headers=self.auth('viewer'),json={'text':'no action','device_id':'alice-device'})
@@ -131,7 +133,7 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
             self.assertIsNotNone(self.repo.owned_resource('session',command.session_id,principal))
             session=SimpleNamespace(snapshot=lambda:{'session_id':command.session_id,'device_id':command.device_id})
             return SimpleNamespace(session=session,automatic_progress={'physical_actions':0})
-        with patch.object(web_app.runtime.universal_agent_session_service,'start',side_effect=dispatch) as start, patch.object(web_app,'_write_generic_supervised_report',return_value='test-report'):
+        with patch.object(shared.runtime.universal_agent_session_service,'start',side_effect=dispatch) as start, patch.object(agent_sessions,'_write_generic_supervised_report',return_value='test-report'):
             response=self.client.post('/api/agent/generic-supervised/start',headers=self.auth('alice'),json={'text':'fixture','device_id':'alice-device','auto_advance':False})
             self.assertEqual(200,response.status_code,response.text)
             start.assert_called_once()
@@ -139,7 +141,7 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
         self.assertEqual(404,denied.status_code)
 
     def test_async_ticket_is_private_even_before_session_exists(self):
-        with patch.object(web_app._GENERIC_START_TASKS,'submit'):
+        with patch.object(shared._GENERIC_START_TASKS,'submit'):
             response=self.client.post('/api/agent/generic-supervised/start-async',headers=self.auth('alice'),json={'text':'fixture','device_id':'alice-device','auto_advance':False})
             self.assertEqual(200,response.status_code,response.text)
         route='/api/agent/generic-supervised/start-async/'+response.json()['task_id']
@@ -148,15 +150,15 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
 
     def test_async_start_rechecks_revocation_before_dispatch(self):
         queued = []
-        with patch.object(web_app._GENERIC_START_TASKS, 'submit', side_effect=lambda task_id, operation: queued.append(operation)):
+        with patch.object(shared._GENERIC_START_TASKS, 'submit', side_effect=lambda task_id, operation: queued.append(operation)):
             response = self.client.post('/api/agent/generic-supervised/start-async', headers=self.auth('alice'),
                                         json={'text':'fixture','device_id':'alice-device','auto_advance':False})
         self.assertEqual(200, response.status_code, response.text)
         task_id = response.json()['task_id']
-        self.addCleanup(web_app._GENERIC_START_TASKS.remove, task_id)
+        self.addCleanup(shared._GENERIC_START_TASKS.remove, task_id)
         principal = self.repo.authenticate_identity_session(self.identities['alice'])
         self.repo.revoke_identity_session(principal['session_id'])
-        with patch.object(web_app.runtime.universal_agent_session_service, 'start') as dispatch:
+        with patch.object(shared.runtime.universal_agent_session_service, 'start') as dispatch:
             from fastapi import HTTPException
             with self.assertRaises(HTTPException) as denied:
                 queued[0]()
@@ -166,8 +168,8 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
     def test_stream_rechecks_revocation_without_capturing_another_frame(self):
         token=self.identities['alice']
         request=Request({'type':'http','method':'GET','headers':[(b'x-control-plane-token',token.encode())]})
-        with patch.object(web_app.runtime,'controller_for_device'),patch.object(web_app.runtime,'capture_preview',return_value=(b'fixture-frame',False)) as capture,patch.object(web_app.time,'sleep'):
-            response=web_app.preview_mjpg('alice-device',request)
+        with patch.object(shared.runtime,'controller_for_device'),patch.object(shared.runtime,'capture_preview',return_value=(b'fixture-frame',False)) as capture,patch.object(time,'sleep'):
+            response=preview.preview_mjpg('alice-device',request)
             self.assertIn(b'fixture-frame',asyncio.run(response.body_iterator.__anext__()))
             self.repo.revoke_identity_session(self.repo.authenticate_identity_session(token)['session_id'])
             with self.assertRaises(StopAsyncIteration): asyncio.run(response.body_iterator.__anext__())
@@ -189,10 +191,10 @@ class WebsiteRouteIsolationTests(identity_fixture.BrowserIdentityTests):
 
     def test_shared_model_diagnostics_do_not_leak_last_user_data(self):
         self.complete(self.start())
-        with patch.object(web_app.runtime.vision_provider,'status',return_value={
+        with patch.object(shared.runtime.vision_provider,'status',return_value={
             'configured':True,'model':'test-model','last_usage':{'private':'other-user'},
             'last_request_id':'other-request','usage_totals':{'tokens':1234}}), patch.object(
-                web_app.runtime.generic_scene_observer,'status',return_value={'configured':True,'last_scene_enum_values':{'value':'other-user'}}):
+                shared.runtime.generic_scene_observer,'status',return_value={'configured':True,'last_scene_enum_values':{'value':'other-user'}}):
             response=self.client.get('/api/device',headers=self.headers)
             self.assertEqual(200,response.status_code,response.text)
             self.assertNotIn('other-user',response.text)

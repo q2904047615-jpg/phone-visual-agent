@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import web_app
+from web import shared
 from test_support.web_platform import _BaseApiEndToEndTests
 
 
@@ -98,7 +98,7 @@ class LuckyBagWebFeatureTests(_BaseApiEndToEndTests):
 
     def test_start_and_get_monitor_are_additive_routes(self) -> None:
         fake = _FakeMonitor()
-        with patch.object(web_app, "_LUCKY_BAG_MONITOR", fake):
+        with patch.object(shared, "_LUCKY_BAG_MONITOR", fake):
             response = self.client.post(
                 "/api/features/lucky-bag/start",
                 headers=self.headers,

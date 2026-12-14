@@ -14,7 +14,28 @@ from unittest.mock import patch
 import tempfile
 import threading
 import unittest
-import web_app
+from web import accounts, agent_sessions, preview, shared
+from test_support.web_modules import patch_web
+from agent.application import AgentSessionRecoveryRequiredError
+from agent.application.universal_agent_orchestrator import UniversalAgentOrchestratorError
+from agent.bootstrap.runtime import Runtime
+from agent.domain.action_catalog import CANONICAL_ACTION_KINDS
+from agent.domain.execution_budget import (
+    DEFAULT_DEVICE_ACTION_BUDGET,
+    DEFAULT_OBSERVATION_BUDGET,
+)
+from agent.domain.universal_action_controller import UNIVERSAL_CONTROLLER_PROTOCOL_VERSION
+from agent.infrastructure.capability_acceptance import CapabilityAcceptanceError
+from agent.interfaces.http_models import (
+    CapabilityAcceptanceStartRequest,
+    CapabilityActionConfirmationRequest,
+    CapabilityPromotionRequest,
+    GenericSupervisedAutoRequest,
+    GenericSupervisedStepRequest,
+)
+from fastapi import HTTPException
+import os
+import time
 from test_support.web_platform import (
     _BaseApiEndToEndTests,
 )
@@ -23,20 +44,20 @@ from test_support.web_platform import (
 class ApiEndToEndTests(_BaseApiEndToEndTests):
     def test_reload_keeps_the_selected_composition_root(self) -> None:
         for mode, entry in (("1", "single_executor:create_app"), ("0", "web_app:app")):
-            with self.subTest(mode=mode), patch.dict(web_app.os.environ, {
+            with self.subTest(mode=mode), patch.dict(os.environ, {
                 "PHONE_AGENT_EXECUTOR_MODE": mode, "ROBOT_API_PORT": "8767",
-            }), patch.object(web_app.time, "sleep"), patch.object(web_app.os, "chdir"), patch.object(web_app.os, "execv") as execute:
-                web_app._replace_api_process()
+            }), patch.object(time, "sleep"), patch.object(os, "chdir"), patch.object(os, "execv") as execute:
+                accounts._replace_api_process()
                 args = execute.call_args.args[1]
                 self.assertIn(entry, args)
                 self.assertEqual(mode == "1", "--factory" in args)
                 self.assertEqual("8767", args[args.index("--port") + 1])
 
     def test_reload_detects_queued_starts_before_run_exists(self) -> None:
-        with patch.object(web_app, "_GENERIC_START_TASKS", SimpleNamespace(
+        with patch.object(shared, "_GENERIC_START_TASKS", SimpleNamespace(
             active_tasks=lambda: [{"task_id": "queued-1", "status": "queued"}]
         )):
-            blockers = web_app._api_reload_blockers()
+            blockers = accounts._api_reload_blockers()
         self.assertIn({"kind": "async_start", "task_id": "queued-1", "status": "queued"}, blockers)
 
     def test_retired_qwen_entry_route_is_not_a_production_alias(self) -> None:
@@ -53,7 +74,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             "reply": "我是 Qwen。",
             "reason": "这是知识性问题，不需要读取手机。",
         })
-        with patch.object(web_app.runtime.vision_provider, "_chat", return_value=route) as chat:
+        with patch.object(shared.runtime.vision_provider, "_chat", return_value=route) as chat:
             response = self.client.post(
                 "/api/agent/chat",
                 headers=self.headers,
@@ -73,9 +94,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             "reason": "用户要求操作手机。",
         })
         with (
-            patch.object(web_app.runtime.vision_provider, "_chat", return_value=route),
+            patch.object(shared.runtime.vision_provider, "_chat", return_value=route),
             patch.object(
-                web_app,
+                agent_sessions,
                 "start_generic_supervised_async",
                 return_value={"task_id": "ticket-001", "status": "running"},
             ) as starter,
@@ -98,11 +119,11 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             with self.subTest(mode=mode):
                 orchestrator, _, _, adapter = self._universal_api_orchestrator()
                 session = orchestrator.start(session_id='integration-' + mode, raw_goal='查看页面',
-                    device_id='phone-01', run_dir=web_app.WEB_OUTPUT_DIR / mode,
+                    device_id='phone-01', run_dir=shared.WEB_OUTPUT_DIR / mode,
                     max_observations=1 if mode == 'budget_paused' else 200)
-                web_app.runtime.agent_session_repository.add(session)
+                shared.runtime.agent_session_repository.add(session)
                 try:
-                    with patch.object(web_app.runtime, 'universal_agent_orchestrator', orchestrator):
+                    with patch.object(shared.runtime, 'universal_agent_orchestrator', orchestrator):
                         if mode == 'paused':
                             response = self.client.post(
                                 f'/api/agent/generic-supervised/{session.session_id}/pause',
@@ -126,15 +147,15 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             session_id="api-recovery-cancel",
             raw_goal="只读恢复检查",
             device_id="phone-01",
-            run_dir=web_app.WEB_OUTPUT_DIR / "api-recovery-cancel",
+            run_dir=shared.WEB_OUTPUT_DIR / "api-recovery-cancel",
         )
-        web_app.runtime.agent_session_repository.add(session)
-        error = web_app.AgentSessionRecoveryRequiredError(
+        shared.runtime.agent_session_repository.add(session)
+        error = AgentSessionRecoveryRequiredError(
             "会话在服务重启前尚未完成；已停止新动作，必须先核对外部效果后才能恢复。"
         )
         path = f"/api/agent/generic-supervised/{session.session_id}/cancel"
         with patch.object(
-            web_app.runtime.universal_agent_session_service,
+            shared.runtime.universal_agent_session_service,
             "cancel",
             side_effect=error,
         ):
@@ -167,8 +188,8 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
     def test_browser_reload_schedules_api_reload_only_without_active_work(self) -> None:
         with (
-            patch.object(web_app, "_api_reload_blockers", return_value=[]),
-            patch.object(web_app, "_schedule_api_reload", return_value=True) as schedule,
+            patch.object(accounts, "_api_reload_blockers", return_value=[]),
+            patch.object(accounts, "_schedule_api_reload", return_value=True) as schedule,
         ):
             response = self.client.post("/api/session/reload", headers=self.headers)
         self.assertEqual(200, response.status_code, response.text)
@@ -177,8 +198,8 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
         blockers = [{"kind": "generic_session", "session_id": "active-1", "device_id": "phone-01", "status": "running"}]
         with (
-            patch.object(web_app, "_api_reload_blockers", return_value=blockers),
-            patch.object(web_app, "_schedule_api_reload") as schedule,
+            patch.object(accounts, "_api_reload_blockers", return_value=blockers),
+            patch.object(accounts, "_schedule_api_reload") as schedule,
         ):
             blocked = self.client.post("/api/session/reload", headers=self.headers)
         self.assertEqual(409, blocked.status_code, blocked.text)
@@ -186,7 +207,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         schedule.assert_not_called()
 
     def test_async_start_metadata_is_bounded_and_hides_internal_timestamp(self) -> None:
-        with patch.object(web_app._GENERIC_START_TASKS, "submit") as submit:
+        with patch.object(shared._GENERIC_START_TASKS, "submit") as submit:
             response = self.client.post(
                 "/api/agent/generic-supervised/start-async",
                 headers=self.headers,
@@ -209,7 +230,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
     def test_home_and_device_are_available(self) -> None:
         self.assertEqual(self.client.get("/").status_code, 200)
         with patch.object(
-            web_app.runtime,
+            shared.runtime,
             "app_launcher_for_device",
             return_value=SimpleNamespace(enabled=False),
         ):
@@ -249,11 +270,11 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         )
         self.assertEqual(
             universal["controller_protocol"],
-            web_app.UNIVERSAL_CONTROLLER_PROTOCOL_VERSION,
+            UNIVERSAL_CONTROLLER_PROTOCOL_VERSION,
         )
         self.assertEqual(
             universal["protocol_physical_actions"],
-            sorted(web_app.CANONICAL_ACTION_KINDS - {"wait_for_change"}),
+            sorted(CANONICAL_ACTION_KINDS - {"wait_for_change"}),
         )
         self.assertNotIn("launch_app", universal["enabled_physical_actions"])
         self.assertNotIn("swipe", universal["enabled_physical_actions"])
@@ -284,9 +305,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         )
 
     def test_device_status_exposes_enabled_trusted_package_launch(self) -> None:
-        default_device_id = web_app.runtime.device_controllers.default_device_id
+        default_device_id = shared.runtime.device_controllers.default_device_id
         with patch.object(
-            web_app.runtime,
+            shared.runtime,
             "app_launcher_for_device",
             return_value=SimpleNamespace(enabled=True),
         ) as launcher_for_device:
@@ -296,7 +317,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertIn("launch_app", universal["enabled_physical_actions"])
         self.assertEqual(
             universal["protocol_physical_actions"],
-            sorted(web_app.CANONICAL_ACTION_KINDS - {"wait_for_change"}),
+            sorted(CANONICAL_ACTION_KINDS - {"wait_for_change"}),
         )
         launcher_for_device.assert_called_once_with(default_device_id)
 
@@ -308,8 +329,8 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             self.assertNotIn(retired, execution)
         self.assertEqual(1, execution["max_physical_actions_per_confirmation"])
         universal = device["execution_architecture"]["universal_agent"]
-        self.assertEqual(web_app.DEFAULT_DEVICE_ACTION_BUDGET, universal["task_budget_default_actions"])
-        self.assertEqual(web_app.DEFAULT_OBSERVATION_BUDGET, universal["task_budget_default_observations"])
+        self.assertEqual(DEFAULT_DEVICE_ACTION_BUDGET, universal["task_budget_default_actions"])
+        self.assertEqual(DEFAULT_OBSERVATION_BUDGET, universal["task_budget_default_observations"])
 
     def test_home_uses_generic_supervised_single_step_endpoints(self) -> None:
         home = self.client.get("/")
@@ -345,7 +366,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertNotIn("douyinView", script.text)
 
     def test_capability_revision_must_match_loaded_service_code(self) -> None:
-        runtime = web_app.Runtime.__new__(web_app.Runtime)
+        runtime = Runtime.__new__(Runtime)
         runtime.loaded_code_revision = "loaded-revision"
         runtime.code_revision_provider = lambda: "loaded-revision"
 
@@ -354,19 +375,19 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         with (
             patch.object(runtime, "code_revision_provider", return_value="new-revision"),
             self.assertRaisesRegex(
-                web_app.CapabilityAcceptanceError,
+                CapabilityAcceptanceError,
                 "服务启动后代码状态发生变化",
             ),
         ):
             runtime.capability_code_revision()
 
     def test_generic_supervised_auto_request_is_strict_and_bounded(self) -> None:
-        request = web_app.GenericSupervisedAutoRequest(device_id="phone-01")
+        request = GenericSupervisedAutoRequest(device_id="phone-01")
         self.assertFalse(request.confirmed)
         self.assertIsNone(request.confirmation)
         self.assertIsNone(request.max_physical_actions)
         self.assertIsNone(request.max_observations)
-        bounded = web_app.GenericSupervisedAutoRequest(
+        bounded = GenericSupervisedAutoRequest(
             device_id="phone-01",
             max_physical_actions=20,
             max_observations=400,
@@ -374,28 +395,28 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertEqual(bounded.max_physical_actions, 20)
         self.assertEqual(bounded.max_observations, 400)
         with self.assertRaises(ValueError):
-            web_app.GenericSupervisedAutoRequest(
+            GenericSupervisedAutoRequest(
                 device_id="phone-01",
                 max_physical_actions=0,
             )
         with self.assertRaises(ValueError):
-            web_app.GenericSupervisedAutoRequest(
+            GenericSupervisedAutoRequest(
                 device_id="phone-01",
                 max_physical_actions="1",
             )
 
     def test_capability_acceptance_requests_are_strict(self) -> None:
         with self.assertRaises(ValueError):
-            web_app.CapabilityAcceptanceStartRequest(
+            CapabilityAcceptanceStartRequest(
                 device_id="device-a",
                 action="drag",
                 text="拖动安全控件",
                 unexpected="forbidden",
             )
         with self.assertRaises(ValueError):
-            web_app.CapabilityActionConfirmationRequest(confirmed="true")
+            CapabilityActionConfirmationRequest(confirmed="true")
         with self.assertRaises(ValueError):
-            web_app.CapabilityPromotionRequest(
+            CapabilityPromotionRequest(
                 confirmed=True,
                 trial_id="trial-a",
                 device_id="device-a",
@@ -406,12 +427,12 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
     def test_capability_acceptance_api_starts_at_zero_and_binds_action_scope(self) -> None:
         manager, trial, calls = self._fake_capability_manager()
-        before_executions = list(web_app.runtime.controller.executions)
+        before_executions = list(shared.runtime.controller.executions)
         with (
-            patch.object(web_app.runtime, "capability_acceptance_manager", manager),
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared.runtime, "capability_acceptance_manager", manager),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app,
+                shared,
                 "_supervised_hardware_lock",
                 side_effect=lambda _device_id: nullcontext(),
             ),
@@ -442,7 +463,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertEqual(scope["trial_id"], trial.trial_id)
         self.assertEqual(scope["action"], "drag")
         self.assertEqual([call[0] for call in calls], ["start"])
-        self.assertEqual(before_executions, web_app.runtime.controller.executions)
+        self.assertEqual(before_executions, shared.runtime.controller.executions)
 
     def test_capability_action_confirmation_is_exact_once(self) -> None:
         manager, trial, calls = self._fake_capability_manager()
@@ -452,12 +473,12 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             "action": trial.candidate_action,
         }
         path = f"/api/capability-acceptance/{trial.trial_id}/confirm"
-        before_executions = list(web_app.runtime.controller.executions)
+        before_executions = list(shared.runtime.controller.executions)
         with (
-            patch.object(web_app.runtime, "capability_acceptance_manager", manager),
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared.runtime, "capability_acceptance_manager", manager),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app,
+                shared,
                 "_supervised_hardware_lock",
                 side_effect=lambda _device_id: nullcontext(),
             ),
@@ -486,7 +507,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertEqual(replay.status_code, 409, replay.text)
         self.assertEqual(extra.status_code, 422, extra.text)
         self.assertEqual([call[0] for call in calls].count("confirm"), 2)
-        self.assertEqual(before_executions, web_app.runtime.controller.executions)
+        self.assertEqual(before_executions, shared.runtime.controller.executions)
 
     def test_capability_outer_scope_mismatch_is_terminal_without_action(self) -> None:
         manager, trial, calls = self._fake_capability_manager()
@@ -496,7 +517,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             "action": "long_press",
         }
         path = f"/api/capability-acceptance/{trial.trial_id}/confirm"
-        with patch.object(web_app.runtime, "capability_acceptance_manager", manager):
+        with patch.object(shared.runtime, "capability_acceptance_manager", manager):
             wrong = self.client.post(
                 path,
                 headers=self.headers,
@@ -513,11 +534,11 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
     def test_capability_promotion_is_separate_zero_action_and_requires_restart(self) -> None:
         manager, trial, calls = self._fake_capability_manager()
         path = f"/api/capability-acceptance/{trial.trial_id}"
-        before_executions = list(web_app.runtime.controller.executions)
+        before_executions = list(shared.runtime.controller.executions)
         with (
-            patch.object(web_app.runtime, "capability_acceptance_manager", manager),
+            patch.object(shared.runtime, "capability_acceptance_manager", manager),
             patch.object(
-                web_app.runtime.vision_provider,
+                shared.runtime.vision_provider,
                 "status",
                 side_effect=AssertionError("promotion must not inspect Qwen"),
             ),
@@ -551,7 +572,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertTrue(promoted.json()["promotion"]["requires_restart"])
         self.assertEqual(replay.status_code, 409, replay.text)
         self.assertEqual([call[0] for call in calls].count("promote"), 2)
-        self.assertEqual(before_executions, web_app.runtime.controller.executions)
+        self.assertEqual(before_executions, shared.runtime.controller.executions)
 
     def test_capability_evidence_endpoint_is_token_and_trial_bound(self) -> None:
         manager, trial, _calls = self._fake_capability_manager()
@@ -574,7 +595,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         )
         path = f"/api/capability-acceptance/{trial.trial_id}/evidence/before/0"
 
-        with patch.object(web_app.runtime, "capability_acceptance_manager", manager):
+        with patch.object(shared.runtime, "capability_acceptance_manager", manager):
             forbidden = self.client.get(path)
             accepted = self.client.get(path, headers=self.headers)
             missing = self.client.get(
@@ -604,16 +625,16 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             session_id="api-scope",
             raw_goal="查看详情",
             device_id="phone-01",
-            run_dir=web_app.WEB_OUTPUT_DIR / "api-scope",
+            run_dir=shared.WEB_OUTPUT_DIR / "api-scope",
         )
-        web_app.runtime.agent_session_repository.add(session)
+        shared.runtime.agent_session_repository.add(session)
         path = f"/api/agent/generic-supervised/{session.session_id}/confirm"
         scope = session.snapshot()["confirmation_scope"]
 
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -628,7 +649,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertEqual(adapter.execute_calls, 0)
 
         with self.assertRaises(ValueError):
-            web_app.GenericSupervisedStepRequest(
+            GenericSupervisedStepRequest(
                 confirmed="true",
                 confirmation=scope,
             )
@@ -648,7 +669,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             },
         ):
             with self.subTest(payload=payload):
-                with patch.object(web_app, "_require_supervised_device_ready"):
+                with patch.object(shared, "_require_supervised_device_ready"):
                     rejected = self.client.post(
                         path,
                         headers=self.headers,
@@ -663,9 +684,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             session_id="api-confirm-once",
             raw_goal="查看详情",
             device_id="phone-01",
-            run_dir=web_app.WEB_OUTPUT_DIR / "api-confirm-once",
+            run_dir=shared.WEB_OUTPUT_DIR / "api-confirm-once",
         )
-        web_app.runtime.agent_session_repository.add(session)
+        shared.runtime.agent_session_repository.add(session)
         path = f"/api/agent/generic-supervised/{session.session_id}/confirm"
         payload = {
             "confirmed": True,
@@ -673,9 +694,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         }
 
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -699,9 +720,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             session_id="api-disconnect-invalidates",
             raw_goal="查看详情",
             device_id="phone-01",
-            run_dir=web_app.WEB_OUTPUT_DIR / "api-disconnect-invalidates",
+            run_dir=shared.WEB_OUTPUT_DIR / "api-disconnect-invalidates",
         )
-        web_app.runtime.agent_session_repository.add(session)
+        shared.runtime.agent_session_repository.add(session)
         path = f"/api/agent/generic-supervised/{session.session_id}/confirm"
         payload = {
             "confirmed": True,
@@ -709,12 +730,12 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         }
 
         def offline(_device_id=None) -> None:
-            raise web_app.HTTPException(status_code=409, detail="控制端或摄像头离线。")
+            raise HTTPException(status_code=409, detail="控制端或摄像头离线。")
 
         with (
-            patch.object(web_app, "_require_supervised_device_ready", offline),
+            patch.object(shared, "_require_supervised_device_ready", offline),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -729,9 +750,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertEqual(0, adapter.execute_calls)
 
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -751,12 +772,12 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             self.assertTrue(external.acquire())
             try:
                 with (
-                    patch.object(web_app, "SHARED_DEVICE_LEASE_DIR", lease_dir),
+                    patch_web("SHARED_DEVICE_LEASE_DIR", lease_dir),
                     self.assertRaisesRegex(
-                        web_app.HTTPException, "另一进程已占用"
+                        HTTPException, "另一进程已占用"
                     ),
                 ):
-                    with web_app._supervised_hardware_lock():
+                    with shared._supervised_hardware_lock():
                         self.fail("cross-process lease must block the hardware lock")
             finally:
                 external.release()
@@ -770,22 +791,22 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         }
         with tempfile.TemporaryDirectory() as temp:
             with (
-                patch.object(web_app, "SHARED_DEVICE_LEASE_DIR", Path(temp)),
+                patch_web("SHARED_DEVICE_LEASE_DIR", Path(temp)),
                 patch.object(
-                    web_app.runtime,
+                    shared.runtime,
                     "controller_for_device",
                     side_effect=lambda device_id: controllers[device_id],
                 ),
             ):
-                with web_app._supervised_hardware_lock("phone-a"):
-                    with web_app._supervised_hardware_lock("phone-b"):
+                with shared._supervised_hardware_lock("phone-a"):
+                    with shared._supervised_hardware_lock("phone-b"):
                         self.assertTrue(first_controller.operation_lock.locked())
                         self.assertTrue(second_controller.operation_lock.locked())
                     with self.assertRaisesRegex(
-                        web_app.HTTPException,
+                        HTTPException,
                         "占用|正在进行",
                     ):
-                        with web_app._supervised_hardware_lock("phone-a"):
+                        with shared._supervised_hardware_lock("phone-a"):
                             self.fail("同一设备不能取得第二个硬件锁")
 
         self.assertFalse(first_controller.operation_lock.locked())
@@ -797,16 +818,16 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             session_id="api-cross-device",
             raw_goal="查看详情",
             device_id="phone-01",
-            run_dir=web_app.WEB_OUTPUT_DIR / "api-cross-device",
+            run_dir=shared.WEB_OUTPUT_DIR / "api-cross-device",
         )
-        web_app.runtime.agent_session_repository.add(session)
+        shared.runtime.agent_session_repository.add(session)
         scope = session.snapshot()["confirmation_scope"]
         scope["device_id"] = "phone-02"
 
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -829,18 +850,18 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             confidence=0.96,
             fingerprint="local-frame",
         )
-        before_executions = len(web_app.runtime.controller.executions)
+        before_executions = len(shared.runtime.controller.executions)
         before_failures = set(
-            web_app.WEB_OUTPUT_DIR.glob("generic_scene_failure_*")
+            shared.WEB_OUTPUT_DIR.glob("generic_scene_failure_*")
         )
         with (
             patch.object(
-                web_app.runtime.vision_provider,
+                shared.runtime.vision_provider,
                 "status",
                 return_value={"configured": True},
             ),
             patch.object(
-                web_app.runtime.generic_scene_observer,
+                shared.runtime.generic_scene_observer,
                 "observe",
                 return_value=scene,
             ),
@@ -856,27 +877,27 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertFalse(payload["physical_action_requested"])
         self.assertEqual(payload["scene"]["app_id"], "calculator")
         self.assertEqual(
-            len(web_app.runtime.controller.executions),
+            len(shared.runtime.controller.executions),
             before_executions,
         )
         self.assertEqual(
             before_failures,
-            set(web_app.WEB_OUTPUT_DIR.glob("generic_scene_failure_*")),
+            set(shared.WEB_OUTPUT_DIR.glob("generic_scene_failure_*")),
         )
 
     def test_generic_scene_preview_failure_persists_redacted_raw_response(self) -> None:
-        observer = web_app.runtime.generic_scene_observer
+        observer = shared.runtime.generic_scene_observer
         raw = (
             '{"api_key":"preview-secret",'
             '"image":"data:image/jpeg;base64,QUJD",'
             '"unexpected":true}'
         )
         before_failures = set(
-            web_app.WEB_OUTPUT_DIR.glob("generic_scene_failure_*")
+            shared.WEB_OUTPUT_DIR.glob("generic_scene_failure_*")
         )
         with (
             patch.object(
-                web_app.runtime.vision_provider,
+                shared.runtime.vision_provider,
                 "status",
                 return_value={"configured": True},
             ),
@@ -903,7 +924,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
         self.assertEqual(422, response.status_code, response.text)
         new_failures = (
-            set(web_app.WEB_OUTPUT_DIR.glob("generic_scene_failure_*"))
+            set(shared.WEB_OUTPUT_DIR.glob("generic_scene_failure_*"))
             - before_failures
         )
         self.assertEqual(1, len(new_failures))
@@ -919,17 +940,16 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
     def test_generic_scene_preview_diagnostic_failure_preserves_original_422(self) -> None:
         with (
             patch.object(
-                web_app.runtime.vision_provider,
+                shared.runtime.vision_provider,
                 "status",
                 return_value={"configured": True},
             ),
             patch.object(
-                web_app.runtime.generic_scene_observer,
+                shared.runtime.generic_scene_observer,
                 "observe",
                 side_effect=VisionAgentError("原始只读观察错误"),
             ),
-            patch.object(
-                web_app,
+            patch_web(
                 "persist_observer_failure_diagnostic",
                 side_effect=OSError("disk unavailable"),
             ),
@@ -945,11 +965,11 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
     def test_generic_supervised_api_starts_and_enters_safe_auto_loop(self) -> None:
         orchestrator, planner, qwen, adapter = self._universal_api_orchestrator()
-        before_executions = len(web_app.runtime.controller.executions)
+        before_executions = len(shared.runtime.controller.executions)
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -998,7 +1018,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertEqual(cancelled.status_code, 200, cancelled.text)
         self.assertEqual(cancelled.json()["session"]["status"], "cancelled")
         self.assertEqual(
-            len(web_app.runtime.controller.executions),
+            len(shared.runtime.controller.executions),
             before_executions,
         )
 
@@ -1012,9 +1032,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         )
         orchestrator.model_gateway = qwen
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -1041,9 +1061,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
     def test_generic_supervised_evidence_failure_remains_http_409(self) -> None:
         orchestrator, _planner, _qwen, _adapter = self._universal_api_orchestrator()
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -1069,7 +1089,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
     def test_new_generic_session_clears_stop_from_an_earlier_task(self) -> None:
         orchestrator, _planner, _qwen, _adapter = self._universal_api_orchestrator()
-        controller = web_app.runtime.controller
+        controller = shared.runtime.controller
         original_start = orchestrator.start
         stop_state_at_task_boundary = []
 
@@ -1087,9 +1107,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             self.assertTrue(controller.stop_event.is_set())
 
             with (
-                patch.object(web_app, "_require_supervised_device_ready"),
+                patch.object(shared, "_require_supervised_device_ready"),
                 patch.object(
-                    web_app.runtime,
+                    shared.runtime,
                     "universal_agent_orchestrator",
                     orchestrator,
                 ),
@@ -1119,7 +1139,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
     def test_stop_requested_after_new_task_boundary_is_not_cleared(self) -> None:
         orchestrator, _planner, _qwen, _adapter = self._universal_api_orchestrator()
-        controller = web_app.runtime.controller
+        controller = shared.runtime.controller
         original_start = orchestrator.start
         controller.stop_event.clear()
 
@@ -1130,9 +1150,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
         try:
             with (
-                patch.object(web_app, "_require_supervised_device_ready"),
+                patch.object(shared, "_require_supervised_device_ready"),
                 patch.object(
-                    web_app.runtime,
+                    shared.runtime,
                     "universal_agent_orchestrator",
                     orchestrator,
                 ),
@@ -1165,11 +1185,11 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
     def test_generic_supervised_api_can_start_in_explicit_single_step_mode(self) -> None:
         orchestrator, planner, qwen, adapter = self._universal_api_orchestrator()
-        before_executions = len(web_app.runtime.controller.executions)
+        before_executions = len(shared.runtime.controller.executions)
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -1210,17 +1230,17 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         self.assertEqual("cancelled", cancelled.json()["session"]["status"])
         self.assertEqual(
             before_executions,
-            len(web_app.runtime.controller.executions),
+            len(shared.runtime.controller.executions),
         )
 
     def test_same_device_second_generic_session_returns_409(self) -> None:
         orchestrator, planner, qwen, adapter = self._universal_api_orchestrator()
         with tempfile.TemporaryDirectory() as temp:
             with (
-                patch.object(web_app, "WEB_OUTPUT_DIR", Path(temp)),
-                patch.object(web_app, "_require_supervised_device_ready"),
+                patch_web("WEB_OUTPUT_DIR", Path(temp)),
+                patch.object(shared, "_require_supervised_device_ready"),
                 patch.object(
-                    web_app.runtime,
+                    shared.runtime,
                     "universal_agent_orchestrator",
                     orchestrator,
                 ),
@@ -1266,9 +1286,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
     def test_safe_auto_executes_one_verified_action_without_confirmation(self) -> None:
         orchestrator, _planner, _qwen, adapter = self._universal_api_orchestrator()
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -1291,9 +1311,9 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             session_id = started.json()["session"]["session_id"]
 
         with (
-            patch.object(web_app, "_require_supervised_device_ready"),
+            patch.object(shared, "_require_supervised_device_ready"),
             patch.object(
-                web_app.runtime,
+                shared.runtime,
                 "universal_agent_orchestrator",
                 orchestrator,
             ),
@@ -1336,13 +1356,13 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         def controller_for_device(device_id):
             controllers = {"phone-a": phone_a, "phone-b": phone_b}
             if device_id not in controllers:
-                raise web_app.UniversalAgentOrchestratorError(
+                raise UniversalAgentOrchestratorError(
                     f"device_id 未登记或未启用：{device_id}。"
                 )
             return controllers[device_id]
 
         with patch.object(
-            web_app.runtime,
+            shared.runtime,
             "controller_for_device",
             side_effect=controller_for_device,
         ):
@@ -1360,7 +1380,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
 
     def test_preview_reports_live_capture_failure_instead_of_mock_frame(self) -> None:
         with patch.object(
-            web_app.runtime,
+            shared.runtime,
             "capture_preview",
             side_effect=RuntimeError("控制端窗口不可用"),
         ):
@@ -1384,13 +1404,13 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         controller = PreviewController()
         device_id = "phone-camera-lease"
         with patch.object(
-            web_app.runtime,
+            shared.runtime,
             "controller_for_device",
             return_value=controller,
         ):
             first = self.client.get(f"/api/preview.jpg?device_id={device_id}")
             coordination = (
-                web_app.runtime.device_runtime_resources.coordination_lock(
+                shared.runtime.device_runtime_resources.coordination_lock(
                     device_id
                 )
             )
@@ -1424,14 +1444,14 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             return item
 
         with (
-            patch.object(web_app.runtime, "controller_for_device", return_value=object()),
-            patch.object(web_app.runtime, "capture_preview", side_effect=capture_preview),
-            patch.object(web_app.time, "sleep"),
+            patch.object(shared.runtime, "controller_for_device", return_value=object()),
+            patch.object(shared.runtime, "capture_preview", side_effect=capture_preview),
+            patch.object(time, "sleep"),
             self.assertLogs("web_app", level="WARNING") as logs,
         ):
             from starlette.requests import Request
             request = Request({'type':'http','method':'GET','headers':[(b'x-control-plane-token',self.headers['X-Control-Plane-Token'].encode())]})
-            response = web_app.preview_mjpg("phone-mjpg", request)
+            response = preview.preview_mjpg("phone-mjpg", request)
             first = asyncio.run(response.body_iterator.__anext__())
             with self.assertRaises(StopAsyncIteration):
                 asyncio.run(response.body_iterator.__anext__())
@@ -1458,10 +1478,10 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
                 snapshot=lambda payload=payload: dict(payload),
             )
 
-        web_app.runtime.agent_session_repository.add(
+        shared.runtime.agent_session_repository.add(
             active_session("session-phone-a", "phone-a")
         )
-        web_app.runtime.agent_session_repository.add(
+        shared.runtime.agent_session_repository.add(
             active_session("session-phone-b", "phone-b")
         )
 
@@ -1481,7 +1501,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         )
 
     def test_device_status_and_doctor_share_observing_session_lease_state(self) -> None:
-        device_id = web_app.runtime.device_controllers.default_device_id
+        device_id = shared.runtime.device_controllers.default_device_id
         payload = {
             "session_id": "session-observing",
             "device_id": device_id,
@@ -1495,15 +1515,14 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             status="observing",
             snapshot=lambda: dict(payload, status=session.status),
         )
-        web_app.runtime.agent_session_repository.add(session)
-        web_app.runtime.device_task_registry.reserve(device_id, session.session_id)
+        shared.runtime.agent_session_repository.add(session)
+        shared.runtime.device_task_registry.reserve(device_id, session.session_id)
 
         with patch.object(
-            web_app.runtime,
+            shared.runtime,
             "serial_camera_session",
             return_value=nullcontext(),
-        ), patch.object(
-            web_app,
+        ), patch_web(
             "run_runtime_doctor",
             side_effect=lambda **kwargs: {
                 "device": {"active_session": kwargs["active_session"]}
@@ -1523,7 +1542,7 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
             )
 
             session.status = "failed"
-            web_app.runtime.device_task_registry.release(device_id, session.session_id)
+            shared.runtime.device_task_registry.release(device_id, session.session_id)
             failed_device = self.client.get("/api/device").json()
             failed_doctor = self.client.get(f"/api/doctor/{device_id}").json()
 

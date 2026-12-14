@@ -25,9 +25,12 @@ def create_app():
         robot_controller.WEB_OUTPUT_DIR = directory
         os.environ["PHONE_AGENT_EXECUTOR_MODE"] = "1"
         import web_app
+        from web import shared
         from agent.infrastructure.durable_async_tasks import DurableAsyncTaskRegistry
-        old_tasks = web_app._GENERIC_START_TASKS
-        web_app._GENERIC_START_TASKS = DurableAsyncTaskRegistry(
+        # Routes read shared._GENERIC_START_TASKS at call time, so replacing it
+        # here is what every route sees.
+        old_tasks = shared._GENERIC_START_TASKS
+        shared._GENERIC_START_TASKS = DurableAsyncTaskRegistry(
             directory / "dispatch.sqlite3", ttl_seconds=old_tasks.ttl_seconds,
             max_tasks=old_tasks.max_tasks)
         old_tasks.shutdown()

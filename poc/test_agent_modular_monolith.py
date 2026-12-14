@@ -215,9 +215,7 @@ class AgentDependencyBoundaryTests(unittest.TestCase):
 
     def test_web_uses_one_session_repository_instead_of_legacy_storage(self) -> None:
         root = Path(__file__).resolve().parent
-        source = (root / "web_app.py").read_text(
-            encoding="utf-8"
-        )
+        source = _web_source(root)
         runtime_source = (root / "agent" / "bootstrap" / "runtime.py").read_text(
             encoding="utf-8"
         )
@@ -302,11 +300,11 @@ class AgentDependencyBoundaryTests(unittest.TestCase):
         )
         self.assertTrue(all(not path.exists() for path in retired))
         production = "\n".join(path.read_text(encoding="utf-8") for path in
-            (root / "agent").rglob("*.py")) + (root / "web_app.py").read_text(encoding="utf-8")
+            (root / "agent").rglob("*.py")) + _web_source(root)
         for marker in ("companion_ime", "CompanionIme", "ROBOT_COMPANION"):
             self.assertNotIn(marker, production)
 
-        web_source = (root / "web_app.py").read_text(encoding="utf-8")
+        web_source = _web_source(root)
         client_source = (root / "local_agent_api_client.py").read_text(
             encoding="utf-8"
         )
@@ -326,7 +324,7 @@ class AgentDependencyBoundaryTests(unittest.TestCase):
             "touch_calibration_server.py",
             "web_app.py",
         }
-        root_module_names = {path.removesuffix(".py") for path in expected}
+        root_module_names = {path.removesuffix(".py") for path in expected} | {"web"}
         reverse_imports: list[str] = []
         for path in (root / "agent").rglob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -346,6 +344,12 @@ class AgentDependencyBoundaryTests(unittest.TestCase):
                             f"{path.relative_to(root)}: {name}"
                         )
         self.assertEqual([], reverse_imports)
+
+
+def _web_source(root: Path) -> str:
+    """The web console: web_app.py plus the route and state modules in web/."""
+    paths = [root / "web_app.py", *sorted((root / "web").glob("*.py"))]
+    return "\n".join(path.read_text(encoding="utf-8") for path in paths)
 
 
 if __name__ == "__main__":

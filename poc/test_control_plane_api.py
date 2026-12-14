@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import web_app
+from web import shared
 from agent.domain.control_plane import ExternalIdentity
 from agent.infrastructure.control_plane_identity import ExternalIdentityProviderRegistry
 from agent.infrastructure.sqlite_control_plane_repository import SqliteControlPlaneRepository
@@ -20,12 +21,12 @@ class ControlPlaneApiTests(unittest.TestCase):
         cls.no_browser.start()
         cls.temp_dir = tempfile.TemporaryDirectory()
         cls.repository = SqliteControlPlaneRepository(Path(cls.temp_dir.name) / "runtime.sqlite3")
-        cls.repository_patch = patch.object(web_app.runtime, "control_plane_repository", cls.repository)
+        cls.repository_patch = patch.object(shared.runtime, "control_plane_repository", cls.repository)
         cls.repository_patch.start()
         cls.client_context = TestClient(web_app.app, base_url='http://127.0.0.1')
         cls.client = cls.client_context.__enter__()
         identity = cls.repository.issue_identity_session(organization_id='local-org', user_id='local-owner')
-        cls.headers = {"X-Control-Token": web_app.CONTROL_TOKEN, "X-Control-Plane-Token": identity['principal_token']}
+        cls.headers = {"X-Control-Token": shared.CONTROL_TOKEN, "X-Control-Plane-Token": identity['principal_token']}
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -136,7 +137,7 @@ class ControlPlaneApiTests(unittest.TestCase):
         self.assertEqual(409, conflict.status_code, conflict.text)
         no_identity = self.client.post(
             "/api/control-plane/organizations/local-org/teams",
-            headers={"X-Control-Token": web_app.CONTROL_TOKEN, "Idempotency-Key": "team-write-unauth"},
+            headers={"X-Control-Token": shared.CONTROL_TOKEN, "Idempotency-Key": "team-write-unauth"},
             json={"team_id": "team-write-003", "name": "No Identity", "member_ids": []},
         )
         self.assertEqual(401, no_identity.status_code)
@@ -173,7 +174,7 @@ class ControlPlaneApiTests(unittest.TestCase):
 
         registry = ExternalIdentityProviderRegistry()
         registry.register(FakeProvider())
-        with patch.object(web_app, "control_plane_identity_registry", registry):
+        with patch.object(shared, "control_plane_identity_registry", registry):
             response = self.client.post(
                 "/api/control-plane/auth/external-sessions",
                 headers={"Origin": "http://127.0.0.1"},

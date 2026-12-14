@@ -6,6 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 import web_app
+from web import shared
+from test_support.web_modules import set_web
+from agent.infrastructure.capability_acceptance import CapabilityAcceptanceError
 from agent.infrastructure import (
     DeviceRuntimeResourceRegistry,
     DeviceTaskRegistry,
@@ -47,10 +50,8 @@ class MockRobotController(_TestDirectionCredentialMixin, _MockRobotController):
         super().__init__(*args, device_id=device_id, **kwargs)
 
 
-web_app.RobotController = RobotController
-
-
-web_app.MockRobotController = MockRobotController
+# Route code checks isinstance(controller, MockRobotController); use the test class.
+set_web("MockRobotController", MockRobotController)
 
 
 class _BasePhysicalNavigationSafetyTests(unittest.TestCase):
@@ -92,20 +93,20 @@ class _BaseApiEndToEndTests(unittest.TestCase):
         )
         cls.no_browser_patcher.start()
         cls.temp_dir = tempfile.TemporaryDirectory()
-        cls.original_web_output_dir = web_app.WEB_OUTPUT_DIR
-        cls.original_hardware_mode = web_app.runtime.hardware_mode
-        web_app.runtime.hardware_mode = False
-        web_app.WEB_OUTPUT_DIR = Path(cls.temp_dir.name) / "web_output"
-        web_app.WEB_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        web_app.runtime.controller = MockRobotController()
+        cls.original_web_output_dir = shared.WEB_OUTPUT_DIR
+        cls.original_hardware_mode = shared.runtime.hardware_mode
+        shared.runtime.hardware_mode = False
+        set_web("WEB_OUTPUT_DIR", Path(cls.temp_dir.name) / "web_output")
+        shared.WEB_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        shared.runtime.controller = MockRobotController()
         cls.client_context = TestClient(web_app.app)
         cls.client = cls.client_context.__enter__()
-        cls.headers = {"X-Control-Token": web_app.CONTROL_TOKEN}
+        cls.headers = {"X-Control-Token": shared.CONTROL_TOKEN}
     @classmethod
     def tearDownClass(cls) -> None:
         cls.client_context.__exit__(None, None, None)
-        web_app.WEB_OUTPUT_DIR = cls.original_web_output_dir
-        web_app.runtime.hardware_mode = cls.original_hardware_mode
+        set_web("WEB_OUTPUT_DIR", cls.original_web_output_dir)
+        shared.runtime.hardware_mode = cls.original_hardware_mode
         cls.temp_dir.cleanup()
         cls.no_browser_patcher.stop()
     def setUp(self) -> None:
@@ -114,31 +115,31 @@ class _BaseApiEndToEndTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.identity_store = SqliteControlPlaneRepository(Path(temporary.name) / 'identity.sqlite3')
         self.addCleanup(self.identity_store.close)
-        repository_patch = patch.object(web_app.runtime, 'control_plane_repository', self.identity_store)
+        repository_patch = patch.object(shared.runtime, 'control_plane_repository', self.identity_store)
         repository_patch.start(); self.addCleanup(repository_patch.stop)
-        self.identity_store.initialize_website_ownership(web_app.runtime.device_controllers.default_device_id)
+        self.identity_store.initialize_website_ownership(shared.runtime.device_controllers.default_device_id)
         identity = self.identity_store.issue_identity_session(organization_id='local-org', user_id='local-owner')
         self.principal = self.identity_store.authenticate_identity_session(identity['principal_token'])
         self.client.headers['X-Control-Plane-Token'] = identity['principal_token']
-        self.headers = {'X-Control-Token': web_app.CONTROL_TOKEN, 'X-Control-Plane-Token': identity['principal_token']}
+        self.headers = {'X-Control-Token': shared.CONTROL_TOKEN, 'X-Control-Plane-Token': identity['principal_token']}
         # These are explicitly provisioned fake devices, not live assignments.
         for device_id in ('phone-01', 'phone-02', 'phone-a', 'phone-b', 'phone-camera-lease', 'phone-mjpg'):
             self.identity_store.claim_resource('device', device_id, self.principal, device_id=device_id)
-        original_add = web_app.runtime.agent_session_repository.add
+        original_add = shared.runtime.agent_session_repository.add
         def add_owned_fixture(session):
             self.identity_store.claim_resource('session', session.session_id, self.principal, device_id=session.device_id)
             return original_add(session)
-        add_patch = patch.object(web_app.runtime.agent_session_repository, 'add', side_effect=add_owned_fixture)
+        add_patch = patch.object(shared.runtime.agent_session_repository, 'add', side_effect=add_owned_fixture)
         add_patch.start(); self.addCleanup(add_patch.stop)
         self.device_registry_patcher = patch.object(
-            web_app.runtime,
+            shared.runtime,
             "device_task_registry",
             DeviceTaskRegistry(),
         )
         self.device_registry_patcher.start()
-        web_app.runtime.agent_session_repository.clear()
-        web_app.runtime.device_runtime_resources = DeviceRuntimeResourceRegistry(
-            (web_app.runtime.device_controllers.default_device_id,)
+        shared.runtime.agent_session_repository.clear()
+        shared.runtime.device_runtime_resources = DeviceRuntimeResourceRegistry(
+            (shared.runtime.device_controllers.default_device_id,)
         )
     def tearDown(self) -> None:
         self.device_registry_patcher.stop()
@@ -211,13 +212,13 @@ class _BaseApiEndToEndTests(unittest.TestCase):
             def get(self, trial_id):
                 calls.append(("get", trial_id))
                 if trial_id != trial.trial_id:
-                    raise web_app.CapabilityAcceptanceError("不存在")
+                    raise CapabilityAcceptanceError("不存在")
                 return trial
 
             def confirm(self, trial_id, confirmation):
                 calls.append(("confirm", trial_id, dict(confirmation)))
                 if session.physical_actions:
-                    raise web_app.CapabilityAcceptanceError("动作确认已使用")
+                    raise CapabilityAcceptanceError("动作确认已使用")
                 session.physical_actions = 1
                 session.status = "paused"
                 return {
@@ -240,7 +241,7 @@ class _BaseApiEndToEndTests(unittest.TestCase):
             def promote(self, trial_id, confirmation):
                 calls.append(("promote", trial_id, dict(confirmation)))
                 if self.promoted:
-                    raise web_app.CapabilityAcceptanceError("晋级确认已使用")
+                    raise CapabilityAcceptanceError("晋级确认已使用")
                 self.promoted = True
                 return {
                     "device_id": trial.device_id,

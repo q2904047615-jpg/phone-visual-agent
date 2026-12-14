@@ -6,7 +6,7 @@
 
 | 层/入口 | 实际职责与源码 |
 | --- | --- |
-| interfaces / 组合根 | web_app.py 转换 HTTP/Pydantic 与装配依赖；官方客户端负责 API 合同 |
+| interfaces / 组合根 | web_app.py 装配依赖，web/ 路由模块转换 HTTP/Pydantic；官方客户端负责 API 合同 |
 | application | universal_agent_orchestrator.py、universal_agent_sessions.py 管理串行会话；planner.py 将 Model Gateway 建议封装为 ToolIntent |
 | domain | qwen_task_context.py 整任务上下文；canonical_action_protocol.py 唯一动作解析；universal_action_controller.py 设备/scope/几何及一次执行结果；text_transport.py、confirmation_authority.py 等承载合同 |
 | infrastructure | provider、generic_scene_observer.py、generic_action_adapter.py、device_executor.py、Robot、ADB Keyboard、相机、标定、独占与证据存储 |

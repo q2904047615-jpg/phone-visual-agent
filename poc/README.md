@@ -28,7 +28,8 @@ npm test 覆盖协议、触摸页、浏览器合同和控制台四个测试入�
 
 | 文件 | 用途 |
 | --- | --- |
-| web_app.py | FastAPI 接口与依赖组合根 |
+| web_app.py | FastAPI 入口：建 app、网站鉴权、缓存头，挂载 `web/` 里的路由 |
+| web/ | 网页接口：`shared.py` 放共享对象（Runtime、监控器、任务登记），其余按领域分路由模块 |
 | local_agent_api_client.py、agent_api_cli.py | 官方类型化 API 网关及 CLI；调用前核对源码/OpenAPI |
 | eval_qwen_visual_decision.py | 保存截图的视觉评估；直接运行会调用远程模型，需相应授权 |
 | eval_task_sequences.py | 无设备、无模型的动作序列回放 |
@@ -41,4 +42,4 @@ npm test 覆盖协议、触摸页、浏览器合同和控制台四个测试入�
 
 ## 证据和历史
 
-输出在 output/；原截图、模型响应、报告、回滚快照保留。服务启动时会清理超过保留期的非活动运行目录，单个运行目录和总输出目录都有可配置配额；完整截图不会被静默截断，配额不足会报告存储错误。实验工具用途见 [experiments/README](experiments/README.md)，全项目清理处置见 [项目清理清单](../docs/history/项目清理清单.md)。
+输出在 output/；原截图、模型响应、报告、回滚快照保留。服务启动时会清理超过保留期的非活动运行目录，单个运行目录和总输出目录都有可配置配额；完整截图不会被静默截断，配额不足会报告存储错误。历史实验工具已归档（见 [归档说明](../docs/history/experiments_archive.md)），全项目清理处置见 [项目清理清单](../docs/history/项目清理清单.md)。

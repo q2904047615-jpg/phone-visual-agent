@@ -35,13 +35,13 @@ def run_server(role, directory, listener, executor_port, ready, connector_mode=F
     else:
         from single_executor import create_app
         app = create_app()
-        import web_app
+        from web import shared
         from agent.infrastructure.github_oauth_provider import GitHubOAuthProvider
         from agent.infrastructure.control_plane_identity import ExternalIdentityProviderRegistry
         from agent.application.qwen_visual_decision import QwenVisualDecisionObserver
         from test_single_visual_loop import Adapter, Observation, scene, decision
         import httpx
-        repo = web_app.runtime.control_plane_repository
+        repo = shared.runtime.control_plane_repository
         repo.initialize_website_ownership("device-local-01")
         repo.import_github_mappings({"42": {"organization_id":"local-org", "user_id":"local-owner"}})
         for user, role_name in (("worker-admin", "admin"), ("worker-other", "operator")):
@@ -60,8 +60,8 @@ def run_server(role, directory, listener, executor_port, ready, connector_mode=F
             return httpx.Response(200, json={"app":{"client_id":"fixture-client"}, "user":{"id":42}})
         provider = GitHubOAuthProvider(client_id="fixture-client", client_secret="fixture-secret",
                                        mapping_resolver=repo.github_identity, transport=httpx.MockTransport(github))
-        web_app.control_plane_identity_registry = ExternalIdentityProviderRegistry()
-        web_app.control_plane_identity_registry.register(provider)
+        shared.control_plane_identity_registry = ExternalIdentityProviderRegistry()
+        shared.control_plane_identity_registry.register(provider)
 
         class SimulatedAdapter(Adapter):
             def __init__(self, device_id):
@@ -85,13 +85,13 @@ def run_server(role, directory, listener, executor_port, ready, connector_mode=F
                         time.sleep(.05)
                 return super().execute(**kwargs)
 
-        orchestrator = web_app.runtime.universal_agent_orchestrator
+        orchestrator = shared.runtime.universal_agent_orchestrator
         orchestrator.adapter_factory = SimulatedAdapter
         # Check the actual constructor attribute names rather than replacing the service.
         orchestrator.model_gateway = QwenVisualDecisionObserver(SimpleNamespace(status=lambda:{"model":"offline"}),
                                                                 trusted_observation_frame_validator=lambda *a, **k: None)
         orchestrator.trusted_observation_factory = Observation
-        service = web_app.runtime.universal_agent_session_service
+        service = shared.runtime.universal_agent_session_service
         service._ensure_device_ready = lambda _: None
         service._exclusive_device_session = lambda _: nullcontext()
         service._begin_new_task = lambda _: None
@@ -100,10 +100,10 @@ def run_server(role, directory, listener, executor_port, ready, connector_mode=F
             bridge = ConnectorCommandStore(directory / "connector.sqlite3", secret="isolated-connector-secret")
             remote = RemoteRobotController(device_id="device-local-01", connector_id="windows-local-01",
                                           store=bridge, machine_position=1)
-            web_app.runtime.connector_store = bridge
-            web_app.runtime.controller = remote
-            web_app.runtime.device_controllers._controllers["device-local-01"] = remote
-            web_app.runtime.device_controllers._descriptors["device-local-01"]["connector_id"] = "windows-local-01"
+            shared.runtime.connector_store = bridge
+            shared.runtime.controller = remote
+            shared.runtime.device_controllers._controllers["device-local-01"] = remote
+            shared.runtime.device_controllers._descriptors["device-local-01"]["connector_id"] = "windows-local-01"
         ready.send({"pid":os.getpid(), "role":"executor", "identities":identities})
     server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False,
                                           proxy_headers=True, forwarded_allow_ips="127.0.0.1"))

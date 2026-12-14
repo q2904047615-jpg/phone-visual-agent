@@ -11,7 +11,7 @@ from agent.infrastructure.sqlite_control_plane_repository import (
     IDENTITY_SESSION_MAX_TTL_SECONDS, IDENTITY_SESSION_TTL_ENV, SqliteControlPlaneRepository,
     configured_identity_session_ttl,
 )
-import web_app
+from web import accounts
 
 THIRTY_DAYS = 30 * 86400
 NINETY_DAYS = 90 * 86400
@@ -79,7 +79,7 @@ class BrowserLoginLifetimeTests(unittest.TestCase):
         self.assertTrue(status['authenticated'])
         self.assertAlmostEqual(NINETY_DAYS, remaining_seconds(status['session']), delta=5)
         # Logout still ends a long session immediately.
-        token = self.client.cookies.get(web_app._BROWSER_SESSION_COOKIE)
+        token = self.client.cookies.get(accounts._BROWSER_SESSION_COOKIE)
         self.client.post('/api/control-plane/auth/browser-logout', headers=self.headers)
         self.assertIsNone(self.repo.authenticate_identity_session(token))
 

@@ -15,6 +15,11 @@ from test_support.agent_modular_monolith import (
 
 
 class AgentSessionApplicationTests(_BaseAgentSessionApplicationTests):
+    def _temp_run_dir(self, name: str) -> Path:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return Path(temp.name) / name
+
     def test_start_use_case_owns_task_boundary_and_session_registration(self) -> None:
         registry = FakeDeviceRegistry()
         orchestrator = FakeOrchestrator(registry)
@@ -228,7 +233,7 @@ class AgentSessionApplicationTests(_BaseAgentSessionApplicationTests):
         session = RecoveredFakeSession(
             session_id="recovered-001",
             device_id="phone-01",
-            run_dir=Path("recovery-run"),
+            run_dir=self._temp_run_dir("recovery-run"),
             status="recovery_required",
         )
         repository.add(session)
@@ -293,7 +298,7 @@ class AgentSessionApplicationTests(_BaseAgentSessionApplicationTests):
         session = RecoveredActionSession(
             session_id="recovered-action-001",
             device_id="phone-01",
-            run_dir=Path("recovery-run"),
+            run_dir=self._temp_run_dir("recovery-run"),
             status="recovery_required",
             physical_actions=1,
         )

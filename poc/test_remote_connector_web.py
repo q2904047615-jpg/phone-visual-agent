@@ -11,6 +11,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import web_app
+from web import shared
 from agent.infrastructure.remote_connector import ConnectorCommandStore, result_payload, sign_message
 
 CID = "windows-local-01"
@@ -25,8 +26,8 @@ class RemoteConnectorWebTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = ConnectorCommandStore(Path(self.tmp.name) / "connector.sqlite3", secret="fixture-secret")
         self.addCleanup(patch.stopall)
-        patch.object(web_app.runtime, "connector_store", self.store).start()
-        patch.object(web_app.runtime.device_controllers, "descriptors", return_value=[
+        patch.object(shared.runtime, "connector_store", self.store).start()
+        patch.object(shared.runtime.device_controllers, "descriptors", return_value=[
             {"device_id": DEVICE, "connector_id": CID},
             {"device_id": "other-device", "connector_id": "other-connector"},
         ]).start()

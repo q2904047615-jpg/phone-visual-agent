@@ -81,6 +81,7 @@ class AgentDependencyBoundaryTests(unittest.TestCase):
                 "fastapi",
                 "pydantic",
                 "web_app",
+                "web",
                 "agent.application",
                 "agent.infrastructure",
                 "robot_core",
@@ -91,6 +92,7 @@ class AgentDependencyBoundaryTests(unittest.TestCase):
                 "fastapi",
                 "pydantic",
                 "web_app",
+                "web",
                 "agent.infrastructure",
                 "robot_core",
                 "vision_agent",
@@ -99,6 +101,7 @@ class AgentDependencyBoundaryTests(unittest.TestCase):
                 "fastapi",
                 "pydantic",
                 "web_app",
+                "web",
                 "universal_agent_orchestrator",
             },
         }

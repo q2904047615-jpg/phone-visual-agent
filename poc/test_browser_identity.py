@@ -9,6 +9,8 @@ from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
 import web_app
+from web import accounts, shared
+from agent.infrastructure import ExternalIdentityProviderRegistry
 from agent.infrastructure.github_oauth_provider import GitHubOAuthProvider, GitHubIdentityMapping
 from agent.infrastructure.sqlite_control_plane_repository import SqliteControlPlaneRepository
 
@@ -29,16 +31,16 @@ class BrowserIdentityTests(unittest.TestCase):
         provider = GitHubOAuthProvider(client_id='test-client', client_secret='test-secret',
             mapping_resolver=self.repo.github_identity, transport=httpx.MockTransport(upstream))
         self.addCleanup(provider.close)
-        registry = web_app.ExternalIdentityProviderRegistry()
+        registry = ExternalIdentityProviderRegistry()
         registry.register(provider)
-        for p in (patch.object(web_app.runtime, 'control_plane_repository', self.repo),
-                  patch.object(web_app, 'control_plane_identity_registry', registry),
-                  patch.object(web_app, '_github_oauth_pending_verifiers', {}),
+        for p in (patch.object(shared.runtime, 'control_plane_repository', self.repo),
+                  patch.object(shared, 'control_plane_identity_registry', registry),
+                  patch.object(accounts, '_github_oauth_pending_verifiers', {}),
                   patch.dict('os.environ', {'ROBOT_WEB_NO_BROWSER': '1'})):
             p.start(); self.addCleanup(p.stop)
         self.client = TestClient(web_app.app, base_url='http://127.0.0.1:8765')
         self.addCleanup(self.client.close)
-        self.headers = {'X-Control-Token': web_app.CONTROL_TOKEN, 'Origin': 'http://127.0.0.1:8765'}
+        self.headers = {'X-Control-Token': shared.CONTROL_TOKEN, 'Origin': 'http://127.0.0.1:8765'}
 
     def start(self):
         r = self.client.get('/api/control-plane/auth/github/start?browser=true', headers=self.headers)
@@ -63,7 +65,7 @@ class BrowserIdentityTests(unittest.TestCase):
         self.assertIn('HttpOnly', r.headers['set-cookie'])
         self.assertIn('SameSite=lax', r.headers['set-cookie'])
         self.assertIn('no-store', r.headers['cache-control'])
-        token = self.client.cookies.get(web_app._BROWSER_SESSION_COOKIE)
+        token = self.client.cookies.get(accounts._BROWSER_SESSION_COOKIE)
         for _ in range(2):
             status = self.status()
             self.assertTrue(status.json()['data']['authenticated'])
@@ -74,7 +76,7 @@ class BrowserIdentityTests(unittest.TestCase):
             self.assertEqual(200, r.status_code)
         self.assertIsNone(self.repo.authenticate_identity_session(token))
         self.assertFalse(self.status().json()['data']['authenticated'])
-        self.assertIsNone(self.client.cookies.get(web_app._BROWSER_SESSION_COOKIE))
+        self.assertIsNone(self.client.cookies.get(accounts._BROWSER_SESSION_COOKIE))
         audit = self.repo.read_audit('local-org')['entries']
         self.assertTrue(any(e['outcome']=='revoked' for e in audit))
 
@@ -84,7 +86,7 @@ class BrowserIdentityTests(unittest.TestCase):
             r = other.get('/api/control-plane/auth/github/callback',
                           params={'state': state, 'code': 'test-code'}, follow_redirects=False)
             self.assertIn('oauth_browser_mismatch', r.headers['location'])
-            self.assertIsNone(other.cookies.get(web_app._BROWSER_SESSION_COOKIE))
+            self.assertIsNone(other.cookies.get(accounts._BROWSER_SESSION_COOKIE))
         self.assertEqual(0, self.exchange_count)
         self.assertEqual(303, self.complete(state).status_code)
         replay = self.complete(state)
@@ -95,7 +97,7 @@ class BrowserIdentityTests(unittest.TestCase):
     def test_expired_and_revoked_sessions_are_not_displayed_as_logged_in(self):
         for mode in ('expired', 'revoked'):
             self.complete(self.start())
-            token = self.client.cookies.get(web_app._BROWSER_SESSION_COOKIE)
+            token = self.client.cookies.get(accounts._BROWSER_SESSION_COOKIE)
             session = self.repo.authenticate_identity_session(token)
             if mode == 'revoked':
                 self.repo.revoke_identity_session(session['session_id'])
@@ -103,7 +105,7 @@ class BrowserIdentityTests(unittest.TestCase):
                 self.repo._connection.execute('UPDATE control_plane_identity_sessions SET expires_at=? WHERE session_id=?',
                                               ('2000-01-01T00:00:00+00:00', session['session_id']))
             self.assertFalse(self.status().json()['data']['authenticated'])
-            self.assertIsNone(self.client.cookies.get(web_app._BROWSER_SESSION_COOKIE))
+            self.assertIsNone(self.client.cookies.get(accounts._BROWSER_SESSION_COOKIE))
 
     def test_logout_requires_control_token_and_local_origin(self):
         self.complete(self.start())
@@ -116,7 +118,7 @@ class BrowserIdentityTests(unittest.TestCase):
         with patch.dict('os.environ', {'PUBLIC_BASE_URL': 'https://agent.jianlizhineng.cn'}):
             with TestClient(web_app.app, base_url='https://agent.jianlizhineng.cn') as public:
                 headers = {
-                    'X-Control-Token': web_app.CONTROL_TOKEN,
+                    'X-Control-Token': shared.CONTROL_TOKEN,
                     'Origin': 'https://agent.jianlizhineng.cn',
                 }
                 allowed = public.get('/api/control-plane/auth/github/start?browser=true', headers=headers)
@@ -135,13 +137,13 @@ class BrowserIdentityTests(unittest.TestCase):
         self.assertNotIn('private-details', str(r.headers))
         self.assertFalse(self.status().json()['data']['authenticated'])
         state = self.start()
-        web_app._github_oauth_pending_verifiers.clear()
+        accounts._github_oauth_pending_verifiers.clear()
         self.assertEqual('/?login_error=oauth_state_invalid', self.complete(state).headers['location'])
         self.assertEqual(0, self.exchange_count)
 
     def test_relogin_replaces_only_current_browser_session(self):
         self.complete(self.start())
-        old = self.client.cookies.get(web_app._BROWSER_SESSION_COOKIE)
+        old = self.client.cookies.get(accounts._BROWSER_SESSION_COOKIE)
         independent = self.repo.issue_identity_session(organization_id='local-org', user_id='local-owner')
         self.complete(self.start())
         self.assertIsNone(self.repo.authenticate_identity_session(old))
@@ -149,7 +151,7 @@ class BrowserIdentityTests(unittest.TestCase):
         self.assertTrue(self.status().json()['data']['authenticated'])
 
     def test_unconfigured_provider_still_allows_status_and_logout(self):
-        with patch.object(web_app, 'control_plane_identity_registry', web_app.ExternalIdentityProviderRegistry()):
+        with patch.object(shared, 'control_plane_identity_registry', ExternalIdentityProviderRegistry()):
             self.assertFalse(self.status().json()['data']['github_available'])
             self.assertEqual(200, self.client.post('/api/control-plane/auth/browser-logout', headers=self.headers).status_code)
 

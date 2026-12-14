@@ -12,15 +12,17 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 import web_app  # noqa: E402
+from web import shared  # noqa: E402
 from agent.infrastructure import robot_controller, seller_window_adapter  # noqa: E402
 
 
 assert Path(web_app.__file__).resolve() == ROOT / "web_app.py"
-assert not isinstance(web_app.runtime.controller, robot_controller.MockRobotController)
+assert Path(shared.__file__).resolve() == ROOT / "web" / "shared.py"
+assert not isinstance(shared.runtime.controller, robot_controller.MockRobotController)
 assert "seller_position" not in inspect.signature(robot_controller.RobotController).parameters
 assert "select_camera_position" not in vars(seller_window_adapter)
 
-vision_status = web_app.runtime.vision_provider.status()
+vision_status = shared.runtime.vision_provider.status()
 assert vision_status["configured"]
 assert vision_status["model"] == "qwen3-vl-plus"
 assert vision_status["thinking_enabled"]
@@ -38,7 +40,7 @@ print(
         {
             "pid": os.getpid(),
             "checkout": str(ROOT),
-            "revision": web_app.runtime.loaded_code_revision,
+            "revision": shared.runtime.loaded_code_revision,
             "sha256": {
                 path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                 for path in paths

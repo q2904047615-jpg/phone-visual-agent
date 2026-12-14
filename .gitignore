@@ -54,3 +54,6 @@ Desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# Per-task rollback snapshots: git history already keeps every earlier version
+.task-backups/

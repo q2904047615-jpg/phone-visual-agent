@@ -8,13 +8,7 @@
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s . -p 'test_*.py'
 ```
 
-历史实验保护测试独立运行，不计入日常通过数：
-
-```powershell
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s experiments/historical_tests -p 'test_*.py'
-```
-
-完整离线回归须分别运行上面两条及 `npm test`，三组均通过才可汇报完整回归。
+完整离线回归须运行上面这条及 `npm test`，两组均通过才可汇报完整回归。历史实验及其测试已归档，见 [归档说明](../../docs/history/experiments_archive.md)。
 
 - `test_support/`：共同夹具、假设备、假模型及没有测试方法的基类。消费者直接导入正式类；夹具不得拦截执行入口来偷偷补当前请求字段、截图或授权。
 - `contract_tests/input/`：输入、焦点、正文合同。

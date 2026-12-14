@@ -11,14 +11,8 @@ RETIRED = frozenset({
 
 
 class RetiredExperimentToolsTests(unittest.TestCase):
-    def test_retired_entry_files_are_absent(self):
-        for name in RETIRED:
-            with self.subTest(tool=name):
-                self.assertFalse((POC / 'experiments' / (name + '.py')).exists())
-
     def test_runtime_and_remaining_tools_do_not_import_retired_probes(self):
         sources = list((POC / 'agent').rglob('*.py')) + list(POC.glob('*.py'))
-        sources += list((POC / 'experiments').glob('*.py'))
         violations = []
         for path in sources:
             for node in ast.walk(ast.parse(path.read_text(encoding='utf-8-sig'))):
@@ -35,8 +29,6 @@ class RetiredExperimentToolsTests(unittest.TestCase):
             'contract_tests/retirement/test_approved_restriction_choices.py', 'contract_tests/protocol/test_post_action_authority.py',
             'contract_tests/input/test_adb_only_text_contract.py', 'eval_qwen_visual_decision.py',
             'eval_task_sequences.py', 'capture_click_burst.py', 'run_xy_calibration.py',
-            'experiments/audit_runtime_restrictions.py',
-            'experiments/probe_simple_input_contract.py', 'experiments/probe_explicit_input_focus.py',
         ):
             with self.subTest(path=relative):
                 self.assertTrue((POC / relative).is_file())

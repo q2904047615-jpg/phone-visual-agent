@@ -41,7 +41,7 @@
 
 仅 authentication、financial_transaction 需要产品风险确认。设备离线、图像不可用、scope 过期、目标无法唯一确定或真实机械不可达属于技术故障。confidence、旧元素编号、scene 重复输入内容不形成第二否决权。真实截图质量检查和防重复效果保持，本批不改阈值。
 
-当前源码依据与限制必要性见 [架构](poc/GENERIC_VISUAL_AGENT_ARCHITECTURE.md)、[审查](运行限制必要性审查.md)。历史协议说明的完整快照见 [历史索引](历史文档索引.md)，不能恢复为运行规则。
+当前源码依据与限制必要性见 [架构](poc/GENERIC_VISUAL_AGENT_ARCHITECTURE.md)、[审查](docs/history/运行限制必要性审查.md)。历史协议说明的完整快照见 [历史索引](历史文档索引.md)，不能恢复为运行规则。
 
 ## 确认与接口
 

@@ -334,6 +334,23 @@ class ConnectorWorkerTests(unittest.TestCase):
         self.assertTrue(self.roundtrip(self.proxy.capture_preview).startswith(b"\xff\xd8"))
         self.assertEqual(self.hardware.calls, [("position", 2), ("position", 10)])
 
+    def test_failed_station_switch_does_not_commit_or_replay(self):
+        from unittest.mock import patch
+        from agent.infrastructure.seller_window_adapter import MachinePositionNotConfirmed
+        self.proxy._machine_position_ready = True
+        self.proxy._remote_capture_id = 'previous-station-capture'
+        self.proxy._remote_frame = self.hardware.frame
+        with patch.object(self.hardware, 'select_machine_position',
+                          side_effect=MachinePositionNotConfirmed('unconfirmed')) as select:
+            with self.assertRaises(ConnectorProtocolError):
+                self.roundtrip(self.proxy.select_machine_position, 2)
+            select.assert_called_once_with(machine_position=2)
+        self.assertEqual(1, self.proxy.machine_position)
+        self.assertFalse(self.proxy._machine_position_ready)
+        self.assertIsNone(self.proxy._remote_frame)
+        self.assertIsNone(self.proxy._remote_capture_id)
+        self.assertIsNone(self.store.last_confirmed_machine_position(connector_id=CONNECTOR, device_id=DEVICE))
+
     def test_lossless_observation_one_action_and_receipt(self):
         frame = self.roundtrip(self.proxy.vision_capture)
         self.assertEqual(frame.tobytes(), self.hardware.frame.tobytes())

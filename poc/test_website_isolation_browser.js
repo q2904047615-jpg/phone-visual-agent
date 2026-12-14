@@ -13,7 +13,7 @@ async function fixture(t, initial) {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const context = await browser.newContext();
-  const state = { account: initial, requests: [], delayNextDevice: false, delayed: null };
+  const state = { account: initial, requests: [], delayNextDevice: false, delayed: null, previewDelay: 0, previewFailures: 0 };
   await context.route('**/*', async route => {
     const pathname = new URL(route.request().url()).pathname;
     state.requests.push(pathname);
@@ -28,7 +28,11 @@ async function fixture(t, initial) {
       return route.fulfill({ json: { devices: state.account.session?.user_id === 'bob' ? [] : [{ device_id: 'fixture-phone' }],
         default_device_id: 'fixture-phone', active_tasks: [], manual_motion_tests: [], controller_online: true, camera_online: true } }).catch(() => {});
     }
-    if (pathname === '/api/preview.jpg') return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') });
+    if (pathname === '/api/preview.jpg') {
+      if (state.previewDelay) await new Promise(resolve => setTimeout(resolve, state.previewDelay));
+      if (state.previewFailures > 0) { state.previewFailures--; return route.fulfill({status:503,body:'unavailable'}).catch(()=>{}); }
+      return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') }).catch(()=>{});
+    }
     if (pathname.startsWith('/api/')) return route.fulfill({ json: { monitors: [], trials: [] } });
     const file = pathname === '/' ? 'index.html' : path.basename(pathname);
     return route.fulfill({ body: fs.readFileSync(path.join(root, file)), contentType:
@@ -49,6 +53,38 @@ test('logged-out page clears old private storage and never requests devices or p
   assert.equal(state.requests.includes('/api/device'), false);
   assert.equal(state.requests.includes('/api/preview.jpg'), false);
   assert.equal(await page.locator('#githubLoginButton').isEnabled(), true);
+});
+
+test('slow preview completes before another polling request replaces it', async t => {
+  const {page,state}=await fixture(t,signedIn());
+  state.previewDelay=1800;
+  await page.goto('http://website.test/');
+  await page.waitForFunction(()=>document.querySelector('#phonePreview').naturalWidth>0,{},{timeout:5000});
+  assert.ok(state.requests.filter(x=>x==='/api/preview.jpg').length<=2);
+});
+
+test('failed preview retries and a changed station does not wait for the old image', async t => {
+  const {page,state}=await fixture(t,signedIn());
+  state.previewFailures=1;
+  await page.goto('http://website.test/');
+  await page.waitForFunction(()=>document.querySelector('#phonePreview').naturalWidth>0);
+  state.previewDelay=1800;
+  await page.evaluate(()=>{state.device.devices[0].machine_position=1;refreshPreview();});
+  const before=state.requests.filter(x=>x==='/api/preview.jpg').length;
+  await page.evaluate(()=>{state.device.devices[0].machine_position=2;refreshPreview();});
+  await page.waitForTimeout(100);
+  assert.ok(state.requests.filter(x=>x==='/api/preview.jpg').length>before);
+});
+
+test('logout during a slow preview cannot restore a private picture', async t => {
+  const {page,state}=await fixture(t,signedIn());
+  state.previewDelay=1800;
+  await page.goto('http://website.test/');
+  await page.locator('#top:not([hidden])').waitFor();
+  await page.locator('#accountLogoutButton').click();
+  await page.getByText('未登录',{exact:true}).waitFor();
+  await page.waitForTimeout(2200);
+  assert.equal(await page.locator('#phonePreview').getAttribute('src'),null);
 });
 
 test('logout clears private content across tabs; stale requests and next user cannot restore it', async t => {

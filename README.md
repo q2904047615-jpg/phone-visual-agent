@@ -12,6 +12,6 @@
 - 最新状态：[项目交接文档](项目交接文档.md)、[生产验证](docs/production_validation_20261024.md)、[远程工具验收](docs/remote_tools_acceptance_20261023.md)。旧台账仅用于追溯。
 - 使用与离线测试：[PoC 入口](poc/README.md)、[网页配置](poc/README_WEB.md)。
 - 源码职责：[架构](poc/GENERIC_VISUAL_AGENT_ARCHITECTURE.md)；模型分工：[协议](通用Agent协议说明.md)。
-- 清理结论：[项目清理清单](项目清理清单.md)；按需追溯：[历史文档索引](历史文档索引.md)。
+- 清理结论：[项目清理清单](docs/history/项目清理清单.md)；按需追溯：[历史文档索引](历史文档索引.md)。
 
 现行状态只在交接和当前台账记录。历史设计、旧台账、离线通过和旧真机画面都不代表当前版本已验收。不要从旧文档恢复已退役的执行入口。

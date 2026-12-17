@@ -2,6 +2,7 @@ import json
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -9,7 +10,8 @@ from unittest.mock import patch
 
 import httpx
 
-from evals.production_backup import DATABASES, backup_set, restore_drill
+from evals.production_backup import DATABASES, InsufficientSpaceError, backup_set, restore_drill
+from evals.runtime_sqlite_backup import backup_sqlite_database
 from evals.production_read_probe import PublicReadTransport, probe
 
 
@@ -56,11 +58,44 @@ class ProductionBackupTests(unittest.TestCase):
         (Path(preserved["backup_set"]) / "user-note.txt").touch()
         legacy = self.backups / "runtime-legacy.sqlite3"
         legacy.write_text("retain")
-        result = backup_set(self.state, self.backups, now=now)
+        result = backup_set(self.state, self.backups, now=now, keep_latest=1)
         self.assertFalse(Path(old["backup_set"]).exists())
         self.assertTrue(Path(preserved["backup_set"]).exists())
         self.assertTrue(legacy.exists())
         self.assertEqual(len(result["removed_sets"]), 1)
+
+    def test_newest_complete_sets_survive_a_long_failure_gap(self):
+        # Weeks of failed nights, then one success: it must not be left as the only set.
+        now = datetime.now(timezone.utc)
+        old = {age: backup_set(self.state, self.backups, now=now - timedelta(days=age))["backup_set"]
+               for age in (40, 39, 38, 37, 36)}
+        result = backup_set(self.state, self.backups, now=now)
+        self.assertEqual(sorted(Path(old[age]).name for age in (40, 39, 38)), result["removed_sets"])
+        self.assertTrue(all(Path(old[age]).exists() for age in (37, 36)))
+        self.assertTrue(Path(result["backup_set"]).exists())
+
+    def test_not_enough_space_fails_before_creating_a_set(self):
+        self.backups.mkdir()
+        full = shutil.disk_usage(self.root)._replace(free=1024)
+        with patch("evals.production_backup.shutil.disk_usage", return_value=full), \
+                self.assertRaises(InsufficientSpaceError):
+            backup_set(self.state, self.backups)
+        self.assertEqual([], list(self.backups.iterdir()))
+
+    def test_failed_copy_removes_its_own_partial_set(self):
+        calls = []
+
+        def copy_then_fail(source, destination, **kwargs):
+            calls.append(source.name)
+            if len(calls) == 3:
+                raise sqlite3.OperationalError("database or disk is full")
+            return backup_sqlite_database(source, destination, **kwargs)
+
+        kept = backup_set(self.state, self.backups, now=datetime.now(timezone.utc) - timedelta(days=1))
+        with patch("evals.production_backup.backup_sqlite_database", side_effect=copy_then_fail), \
+                self.assertRaises(sqlite3.OperationalError):
+            backup_set(self.state, self.backups)
+        self.assertEqual([Path(kept["backup_set"]).name], [p.name for p in self.backups.iterdir()])
 
     def test_live_database_directory_cannot_be_retention_target(self):
         with self.assertRaises(ValueError):

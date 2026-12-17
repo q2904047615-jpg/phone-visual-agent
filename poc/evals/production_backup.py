@@ -23,31 +23,56 @@ DATABASES = {
     "connector.sqlite3": ("connector_commands_v2", "connector_nonces"),
 }
 MANIFEST_VERSION = "phone-agent-backup-set-v1"
+# Free space a backup needs beyond twice the size of the live databases.
+SPACE_MARGIN_BYTES = 1024 ** 3
 
 
-def backup_set(state_dir, backup_dir, *, now=None, retention_days=14):
+class InsufficientSpaceError(RuntimeError):
+    pass
+
+
+def _required_space(state):
+    live = sum(path.stat().st_size for name in DATABASES
+               for path in (state / name, state / (name + "-wal")) if path.is_file())
+    return 2 * live + SPACE_MARGIN_BYTES
+
+
+def backup_set(state_dir, backup_dir, *, now=None, retention_days=14, keep_latest=3):
     state, parent = Path(state_dir).resolve(), Path(backup_dir).resolve()
     if state == parent or state in parent.parents:
         raise ValueError("Backup directory must be outside live database directory")
     if not 1 <= retention_days <= 365:
         raise ValueError("Invalid retention")
+    if not 1 <= keep_latest <= 100:
+        raise ValueError("Invalid number of sets to keep")
     clock = now or datetime.now(timezone.utc)
     target = parent / clock.strftime("production-%Y%m%dT%H%M%S%fZ")
     # Validate every source before creating a partial set.
     for name in DATABASES:
         if not (state / name).is_file():
             raise FileNotFoundError(name)
-    target.mkdir(parents=True, exist_ok=False, mode=0o700)
+    parent.mkdir(parents=True, exist_ok=True)
+    needed, free = _required_space(state), shutil.disk_usage(parent).free
+    if free < needed:
+        raise InsufficientSpaceError(f"Backup needs {needed} bytes free in {parent}, only {free} available")
+    target.mkdir(exist_ok=False, mode=0o700)
     report = {"protocol": MANIFEST_VERSION, "created_utc": clock.isoformat(),
               "cross_database_atomic": False, "databases": {}}
-    for name, tables in DATABASES.items():
-        metadata = backup_sqlite_database(state / name, target / name, required_tables=tables)
-        (target / name).chmod(0o600)
-        report["databases"][name] = metadata["backup"]
-    (target / "manifest.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    try:
+        for name, tables in DATABASES.items():
+            metadata = backup_sqlite_database(state / name, target / name, required_tables=tables)
+            (target / name).chmod(0o600)
+            report["databases"][name] = metadata["backup"]
+        (target / "manifest.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    except BaseException:
+        # Only this run's own directory: a failed set must not pile up unnoticed.
+        shutil.rmtree(target, ignore_errors=True)
+        raise
     # Retire only completed sets created by this script; leave legacy backups,
-    # failed partial sets and all unrecognised content untouched.
-    removed = []
+    # failed partial sets and all unrecognised content untouched. The newest
+    # ``keep_latest`` complete sets (this one included) survive whatever their age,
+    # so a long run of failures never leaves the first new success alone.
+    retirable = []
     for candidate in parent.iterdir():
         if candidate == target or candidate.is_symlink() or not candidate.is_dir():
             continue
@@ -67,12 +92,18 @@ def backup_set(state_dir, backup_dir, *, now=None, retention_days=14):
             plain = all(p.is_file() and not p.is_symlink() for p in candidate.iterdir())
         except (ValueError, KeyError, OSError, TypeError):
             continue
-        if expired and owned and plain and old.get("protocol") == MANIFEST_VERSION and set(old.get("databases", {})) == set(DATABASES):
-            if candidate.resolve().parent != parent:
-                raise ValueError("Backup retention escaped parent")
-            shutil.rmtree(candidate)
-            removed.append(candidate.name)
-    return {"status": "passed", "backup_set": str(target), "removed_sets": removed,
+        if owned and plain and old.get("protocol") == MANIFEST_VERSION and set(old.get("databases", {})) == set(DATABASES):
+            retirable.append((created, expired, candidate))
+    retirable.sort(key=lambda item: item[0], reverse=True)
+    removed = []
+    for _created, expired, candidate in retirable[keep_latest - 1:]:
+        if not expired:
+            continue
+        if candidate.resolve().parent != parent:
+            raise ValueError("Backup retention escaped parent")
+        shutil.rmtree(candidate)
+        removed.append(candidate.name)
+    return {"status": "passed", "backup_set": str(target), "removed_sets": sorted(removed),
             "databases": list(DATABASES), "cross_database_atomic": False}
 
 
@@ -96,9 +127,15 @@ if __name__ == "__main__":
     backup = sub.add_parser("backup")
     backup.add_argument("--state-dir", type=Path, required=True)
     backup.add_argument("--backup-dir", type=Path, required=True)
+    backup.add_argument("--retention-days", type=int, default=14)
+    backup.add_argument("--keep-latest", type=int, default=3)
     restore = sub.add_parser("restore-drill")
     restore.add_argument("--backup", type=Path, required=True)
     restore.add_argument("--destination", type=Path, required=True)
     args = parser.parse_args()
-    result = backup_set(args.state_dir, args.backup_dir) if args.operation == "backup" else restore_drill(args.backup, args.destination)
+    if args.operation == "backup":
+        result = backup_set(args.state_dir, args.backup_dir,
+                            retention_days=args.retention_days, keep_latest=args.keep_latest)
+    else:
+        result = restore_drill(args.backup, args.destination)
     print(json.dumps(result))

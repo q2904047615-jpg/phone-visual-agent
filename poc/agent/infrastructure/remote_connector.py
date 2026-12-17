@@ -11,6 +11,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import math
 import os
 import re
@@ -27,8 +28,20 @@ from PIL import Image
 from .robot_controller import RobotController
 
 
+LOGGER = logging.getLogger(__name__)
 PROTOCOL = "2026-10-23-remote-device-connector-v3"
 COMMAND_TTL_SECONDS = 30.0
+# Results carry screenshots (~40 KB each), so the queue must not keep them forever.
+KEEP_RECENT_COMMANDS = 1000
+PRUNE_EVERY_COMPLETIONS = 500
+PRUNE_BATCH_ROWS = 500
+# A pruned command leaves a small tombstone so a connector that was offline can
+# still have its stored result acknowledged instead of stalling on a rejection.
+TOMBSTONE_TTL_SECONDS = 90 * 86400
+PRUNABLE_STATUSES = ("completed", "not_dispatched", "unknown")
+# The one historical row a restart reads; pruning keeps exactly this row per connector/device.
+_LATEST_POSITION_WHERE = ("WHERE connector_id=? AND device_id=? AND operation='select_machine_position' "
+                          "ORDER BY created_at DESC,rowid DESC LIMIT 1")
 RESULT_WAIT_SECONDS = 35.0
 # Existing ADB text profiles permit up to 30s for each of three preflight
 # reads and the single broadcast. Keep the queue alive for that contract.
@@ -163,6 +176,8 @@ class ConnectorCommandStore:
             os.environ.get("PHONE_AGENT_CONNECTOR_ID", connector_id):
             secret or os.environ.get("PHONE_AGENT_CONNECTOR_SECRET", "")}
         self._condition = threading.Condition()
+        self._prune_lock = threading.Lock()
+        self._completed_since_prune = 0
 
     @property
     def configured(self) -> bool:
@@ -180,6 +195,10 @@ class ConnectorCommandStore:
                     status TEXT NOT NULL, result_json TEXT, created_at REAL NOT NULL,
                     expires_at REAL NOT NULL, claimed_at REAL, updated_at REAL NOT NULL)""")
                 db.execute("CREATE TABLE IF NOT EXISTS connector_nonces (connector_id TEXT NOT NULL, nonce TEXT NOT NULL, expires_at REAL NOT NULL, PRIMARY KEY(connector_id,nonce))")
+                db.execute("""CREATE TABLE IF NOT EXISTS connector_command_tombstones (
+                    command_id TEXT PRIMARY KEY, connector_id TEXT NOT NULL, device_id TEXT NOT NULL,
+                    operation TEXT NOT NULL, status TEXT NOT NULL, result_sha256 TEXT,
+                    created_at REAL NOT NULL, updated_at REAL NOT NULL, pruned_at REAL NOT NULL)""")
                 yield db
         finally:
             db.close()
@@ -235,7 +254,8 @@ class ConnectorCommandStore:
             row = db.execute("SELECT status,result_json,expires_at FROM connector_commands_v2 WHERE command_id=? AND connector_id=? AND device_id=?",
                              (command_id, connector_id, result["device_id"])).fetchone()
             if row is None:
-                return False
+                return self._acknowledge_pruned(db, command_id=command_id, connector_id=connector_id,
+                                                device_id=result["device_id"], encoded=encoded)
             if row[0] in {"completed", "unknown", "not_dispatched"} and row[1] is not None:
                 return row[1] == encoded
             if row[0] not in {"claimed", "unknown"}:
@@ -247,7 +267,91 @@ class ConnectorCommandStore:
                        (status, encoded, now, command_id))
         with self._condition:
             self._condition.notify_all()
+        self._prune_periodically()
         return True
+
+    @staticmethod
+    def _acknowledge_pruned(db: sqlite3.Connection, *, command_id: str, connector_id: str,
+                            device_id: str, encoded: str) -> bool:
+        """Answer a result for a pruned command exactly as the deleted row would have.
+
+        A connector re-sends every unacknowledged result before it polls again, so
+        rejecting one it legitimately holds would stop it for good.
+        """
+        stone = db.execute("SELECT status,result_sha256 FROM connector_command_tombstones "
+                           "WHERE command_id=? AND connector_id=? AND device_id=?",
+                           (command_id, connector_id, device_id)).fetchone()
+        if stone is None:
+            return False
+        digest = hashlib.sha256(encoded.encode()).hexdigest()
+        if stone[1] is not None:
+            return stone[1] == digest
+        if stone[0] != "unknown":
+            return False
+        # The row would have stored this late evidence; afterwards only an exact repeat is accepted.
+        db.execute("UPDATE connector_command_tombstones SET result_sha256=? WHERE command_id=? AND result_sha256 IS NULL",
+                   (digest, command_id))
+        return True
+
+    def _prune_periodically(self) -> None:
+        with self._prune_lock:
+            self._completed_since_prune += 1
+            if self._completed_since_prune < PRUNE_EVERY_COMPLETIONS:
+                return
+            self._completed_since_prune = 0
+        try:
+            # Bounded, so a request never pays for draining a large backlog at once.
+            self.prune(max_batches=2)
+        except sqlite3.Error:
+            LOGGER.warning("Pruning the connector command store failed.", exc_info=True)
+
+    @staticmethod
+    def _latest_position_rowids(db: sqlite3.Connection) -> list[int]:
+        """The rows ``last_confirmed_machine_position`` reads, one per connector/device."""
+        pairs = db.execute("SELECT DISTINCT connector_id,device_id FROM connector_commands_v2 "
+                           "WHERE operation='select_machine_position'").fetchall()
+        return [db.execute("SELECT rowid FROM connector_commands_v2 " + _LATEST_POSITION_WHERE, pair).fetchone()[0]
+                for pair in pairs]
+
+    def prune(self, *, keep_recent: int | None = None, max_batches: int | None = None,
+              secure_delete: bool | None = None) -> int:
+        """Delete finished commands outside the recent window, leaving tombstones.
+
+        Kept: the newest ``keep_recent`` commands, every command that is not
+        finished, and per connector/device the row the machine-position restore
+        reads. Freed pages are reused by later inserts, so this never VACUUMs.
+        """
+        keep_recent = KEEP_RECENT_COMMANDS if keep_recent is None else int(keep_recent)
+        if keep_recent < 0:
+            raise ValueError("keep_recent must not be negative")
+        if not self.path.exists():
+            return 0
+        removed = batches = 0
+        while max_batches is None or batches < max_batches:
+            batches += 1
+            with self.connect() as db:
+                if secure_delete is not None:
+                    db.execute(f"PRAGMA secure_delete={'ON' if secure_delete else 'OFF'}")
+                db.execute("BEGIN IMMEDIATE")
+                top = db.execute("SELECT max(rowid) FROM connector_commands_v2").fetchone()[0]
+                keep = self._latest_position_rowids(db) if top is not None else []
+                excluded = f" AND rowid NOT IN ({','.join('?' * len(keep))})" if keep else ""
+                rows = [] if top is None else db.execute(
+                    "SELECT rowid,command_id,connector_id,device_id,operation,status,result_json,created_at,updated_at "
+                    f"FROM connector_commands_v2 WHERE rowid<=? AND status IN (?,?,?){excluded} ORDER BY rowid LIMIT ?",
+                    (top - keep_recent, *PRUNABLE_STATUSES, *keep, PRUNE_BATCH_ROWS)).fetchall()
+                pruned_at = time.time()
+                db.executemany("INSERT OR REPLACE INTO connector_command_tombstones VALUES (?,?,?,?,?,?,?,?,?)", [
+                    (row[1], row[2], row[3], row[4], row[5],
+                     None if row[6] is None else hashlib.sha256(row[6].encode()).hexdigest(), row[7], row[8], pruned_at)
+                    for row in rows])
+                db.executemany("DELETE FROM connector_commands_v2 WHERE rowid=?", [(row[0],) for row in rows])
+            removed += len(rows)
+            if len(rows) < PRUNE_BATCH_ROWS:
+                break
+        with self.connect() as db:
+            db.execute("DELETE FROM connector_command_tombstones WHERE updated_at<?", (time.time() - TOMBSTONE_TTL_SECONDS,))
+        return removed
 
     def wait(self, command_id: str, timeout: float = RESULT_WAIT_SECONDS) -> dict[str, Any]:
         deadline = time.time() + timeout
@@ -279,11 +383,8 @@ class ConnectorCommandStore:
         if not self.path.exists():
             return None
         with self.connect() as db:
-            row = db.execute(
-                "SELECT args_json,status,result_json FROM connector_commands_v2 "
-                "WHERE connector_id=? AND device_id=? AND operation='select_machine_position' "
-                "ORDER BY created_at DESC,rowid DESC LIMIT 1", (connector_id, device_id),
-            ).fetchone()
+            row = db.execute("SELECT args_json,status,result_json FROM connector_commands_v2 " + _LATEST_POSITION_WHERE,
+                             (connector_id, device_id)).fetchone()
         if not row or row[1] != 'completed' or not row[2]:
             return None
         if json.loads(row[2]).get('ok') is not True:

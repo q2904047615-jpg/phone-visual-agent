@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -250,6 +251,144 @@ class RemoteConnectorTests(unittest.TestCase):
                             store.wait(latest, timeout=0)
                     store.complete(connector_id=CONNECTOR, result={**self.result(latest), 'ok': outcome == 'late'})
                 self.assertIsNone(store.last_confirmed_machine_position(connector_id=CONNECTOR, device_id=DEVICE))
+
+
+class CommandStorePruneTests(unittest.TestCase):
+    """The cloud queue stays small, and pruning never changes what a restart or a connector sees."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = ConnectorCommandStore(Path(self.tmp.name) / "cloud.sqlite3", secret="fixture-secret")
+
+    def result(self, cid, ok=True, blob=2000):
+        return result_payload(command_id=cid, connector_id=CONNECTOR, device_id=DEVICE, ok=ok, value={"blob": "x" * blob})
+
+    def run_command(self, outcome="completed", operation="device_status", args=None, ok=True):
+        """Drive one command to ``outcome`` and return (command_id, stored result or None)."""
+        cid = self.store.enqueue(connector_id=CONNECTOR, device_id=DEVICE, operation=operation, args=args or {})
+        if outcome == "not_dispatched":
+            with self.assertRaises(ConnectorProtocolError):
+                self.store.wait(cid, timeout=0)
+            return cid, None
+        self.assertEqual(cid, self.store.claim(connector_id=CONNECTOR, device_id=DEVICE)["command_id"])
+        if outcome == "claimed":
+            return cid, None
+        if outcome == "unknown":
+            with self.assertRaises(ConnectorProtocolError):
+                self.store.wait(cid, timeout=0)
+            return cid, None
+        payload = self.result(cid, ok=ok)
+        self.assertTrue(self.store.complete(connector_id=CONNECTOR, result=payload))
+        return cid, payload
+
+    def position(self, value, outcome="completed", ok=True):
+        return self.run_command(outcome, "select_machine_position", {"machine_position": value}, ok=ok)[0]
+
+    def command_ids(self):
+        with self.store.connect() as db:
+            return {row[0] for row in db.execute("SELECT command_id FROM connector_commands_v2")}
+
+    def restored(self, store=None):
+        store = store or ConnectorCommandStore(self.store.path, secret="fixture-secret")
+        return store.last_confirmed_machine_position(connector_id=CONNECTOR, device_id=DEVICE)
+
+    def test_prune_keeps_recent_unfinished_and_restored_position_rows(self):
+        self.position(2)
+        latest_position = self.position(10)
+        unfinished, _ = self.run_command("claimed")
+        old = [self.run_command(outcome)[0] for outcome in ("completed", "not_dispatched", "unknown")]
+        recent = [self.run_command()[0] for _ in range(3)]
+        self.assertEqual(10, self.restored())
+        removed = self.store.prune(keep_recent=3)
+        self.assertEqual(4, removed)  # the older position row and the three finished old rows
+        self.assertEqual({latest_position, unfinished, *recent}, self.command_ids())
+        self.assertEqual(10, self.restored())
+        with self.store.connect() as db:
+            stones = dict(db.execute("SELECT command_id,status FROM connector_command_tombstones"))
+        self.assertEqual(dict(zip(old, ("completed", "not_dispatched", "unknown"))), {k: stones[k] for k in old})
+        self.assertEqual(0, self.store.prune(keep_recent=3))
+
+    def test_a_failed_latest_selection_still_restores_nothing_after_pruning(self):
+        # Keeping "the latest successful" row instead would wrongly bring back position 2.
+        for outcome, ok in (("completed", False), ("unknown", True), ("claimed", True)):
+            with self.subTest(outcome=outcome):
+                self.store = ConnectorCommandStore(Path(self.tmp.name) / f"{outcome}.sqlite3", secret="fixture-secret")
+                self.position(2)
+                latest = self.position(10, outcome, ok=ok)
+                for _ in range(3):
+                    self.run_command()
+                self.assertIsNone(self.restored())
+                self.store.prune(keep_recent=1)
+                self.assertIn(latest, self.command_ids())
+                self.assertIsNone(self.restored())
+
+    def test_offline_connector_can_still_deliver_results_for_pruned_commands(self):
+        done, payload = self.run_command()
+        late, _ = self.run_command("unknown")
+        never, _ = self.run_command("not_dispatched")
+        self.run_command()
+        self.store.prune(keep_recent=1)
+        self.assertNotIn(done, self.command_ids())
+        # An exact re-send of the stored result is acknowledged; anything else is still refused.
+        self.assertTrue(self.store.complete(connector_id=CONNECTOR, result=payload))
+        self.assertFalse(self.store.complete(connector_id=CONNECTOR, result={**payload, "value": "changed"}))
+        self.assertFalse(self.store.complete(connector_id=CONNECTOR, result={**payload, "device_id": "other"}))
+        # Late evidence for a command that timed out is accepted once, then only exact repeats.
+        evidence = self.result(late)
+        self.assertTrue(self.store.complete(connector_id=CONNECTOR, result=evidence))
+        self.assertTrue(self.store.complete(connector_id=CONNECTOR, result=evidence))
+        self.assertFalse(self.store.complete(connector_id=CONNECTOR, result=self.result(late, ok=False)))
+        # A command that was never handed out, or never existed, is still rejected.
+        self.assertFalse(self.store.complete(connector_id=CONNECTOR, result=self.result(never)))
+        self.assertFalse(self.store.complete(connector_id=CONNECTOR, result=self.result(secrets.token_hex(16))))
+
+    def test_completions_prune_periodically_in_bounded_batches(self):
+        module = "agent.infrastructure.remote_connector."
+        with patch(module + "PRUNE_EVERY_COMPLETIONS", 10), patch(module + "KEEP_RECENT_COMMANDS", 5), \
+                patch(module + "PRUNE_BATCH_ROWS", 4):
+            for _ in range(30):
+                self.run_command()
+            # Triggers at 10, 20 and 30 completions remove 5, then 8 of 10, then 8 of 12 rows:
+            # at most two batches each time, never the whole backlog at once.
+            self.assertEqual(30 - (5 + 8 + 8), len(self.command_ids()))
+        self.assertEqual(0, self.store._completed_since_prune)
+
+    def test_a_failing_prune_never_fails_the_result(self):
+        with patch("agent.infrastructure.remote_connector.PRUNE_EVERY_COMPLETIONS", 1), \
+                patch.object(self.store, "prune", side_effect=sqlite3.OperationalError("database or disk is full")), \
+                self.assertLogs("agent.infrastructure.remote_connector", "WARNING"):
+            cid, payload = self.run_command()
+        self.assertEqual(payload, self.store.wait(cid))
+
+    def test_tombstones_expire(self):
+        for _ in range(3):
+            self.run_command()
+        self.store.prune(keep_recent=0)
+        with self.store.connect() as db:
+            self.assertEqual(3, db.execute("SELECT count(*) FROM connector_command_tombstones").fetchone()[0])
+            db.execute("UPDATE connector_command_tombstones SET updated_at=0")
+        self.store.prune()
+        with self.store.connect() as db:
+            self.assertEqual(0, db.execute("SELECT count(*) FROM connector_command_tombstones").fetchone()[0])
+
+    def test_one_time_cleanup_compacts_the_file_and_keeps_the_restored_position(self):
+        from evals.prune_connector_store import run
+        self.position(3)
+        for _ in range(40):
+            cid = self.store.enqueue(connector_id=CONNECTOR, device_id=DEVICE, operation="device_status", args={})
+            self.store.claim(connector_id=CONNECTOR, device_id=DEVICE)
+            self.store.complete(connector_id=CONNECTOR, result=self.result(cid, blob=20000))
+        dry = run(self.store.path, keep_recent=5, dry_run=True)
+        self.assertEqual(("dry_run", 35), (dry["status"], dry["would_remove"]))
+        self.assertEqual(41, len(self.command_ids()))
+        report = run(self.store.path, keep_recent=5, vacuum=True)
+        self.assertEqual(("passed", "done", "ok", True), (report["status"], report["vacuum"],
+                                                          report["integrity"], report["positions_unchanged"]))
+        self.assertEqual(35, report["removed"])
+        self.assertEqual({f"{CONNECTOR}/{DEVICE}": 3}, report["restored_positions"])
+        self.assertLess(report["bytes_after"], report["bytes_before"] / 3)
+        self.assertEqual(3, self.restored())
 
 
 class FakeHardware(RobotController):

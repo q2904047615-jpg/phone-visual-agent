@@ -327,19 +327,25 @@ class ConnectorCommandStore:
         if not self.path.exists():
             return 0
         removed = batches = 0
+        bound: int | None = None
+        keep: list[int] = []
         while max_batches is None or batches < max_batches:
             batches += 1
             with self.connect() as db:
                 if secure_delete is not None:
                     db.execute(f"PRAGMA secure_delete={'ON' if secure_delete else 'OFF'}")
                 db.execute("BEGIN IMMEDIATE")
-                top = db.execute("SELECT max(rowid) FROM connector_commands_v2").fetchone()[0]
-                keep = self._latest_position_rowids(db) if top is not None else []
+                if bound is None:
+                    # Fixed for the whole call: rows added meanwhile are above the bound and
+                    # never touched, and the kept position rows are found with one table scan.
+                    top = db.execute("SELECT max(rowid) FROM connector_commands_v2").fetchone()[0]
+                    bound = -1 if top is None else top - keep_recent
+                    keep = self._latest_position_rowids(db) if top is not None else []
                 excluded = f" AND rowid NOT IN ({','.join('?' * len(keep))})" if keep else ""
-                rows = [] if top is None else db.execute(
+                rows = [] if bound < 1 else db.execute(
                     "SELECT rowid,command_id,connector_id,device_id,operation,status,result_json,created_at,updated_at "
                     f"FROM connector_commands_v2 WHERE rowid<=? AND status IN (?,?,?){excluded} ORDER BY rowid LIMIT ?",
-                    (top - keep_recent, *PRUNABLE_STATUSES, *keep, PRUNE_BATCH_ROWS)).fetchall()
+                    (bound, *PRUNABLE_STATUSES, *keep, PRUNE_BATCH_ROWS)).fetchall()
                 pruned_at = time.time()
                 db.executemany("INSERT OR REPLACE INTO connector_command_tombstones VALUES (?,?,?,?,?,?,?,?,?)", [
                     (row[1], row[2], row[3], row[4], row[5],

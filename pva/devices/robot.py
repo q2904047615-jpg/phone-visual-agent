@@ -202,7 +202,10 @@ class RobotDevice(Device):
 
     def navigate(self, key, frame_size):
         """Press the phone's own nav key where it appears in the camera frame (same calibration as taps)."""
-        x_ratio, y_ratio = self.controller["nav"][key]
+        nav = self.config.nav if self.config.nav is not None else self.controller["nav"]
+        if key not in nav:
+            raise DeviceError(f"{self.config.name} 没有配置 {key} 键的位置，不能借用其他手机的。")
+        x_ratio, y_ratio = nav[key]
         if frame_size[0] > frame_size[1]:
             # Landscape camera image: portrait (x, y) maps to (y, 1 - x).
             x_ratio, y_ratio = y_ratio, 1.0 - x_ratio

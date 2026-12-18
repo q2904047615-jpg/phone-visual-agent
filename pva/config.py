@@ -72,6 +72,8 @@ class DeviceConfig:
     adb_serial: str = ""
     apps: dict[str, str] = field(default_factory=dict)
     screen_region: tuple[float, float, float, float] | None = None  # lit screen in the camera frame, 0..1
+    # This phone's own nav-key positions (camera-frame ratios); None = the shared controller.nav.
+    nav: dict[str, tuple[float, float]] | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,13 @@ def _parse_device(raw: dict[str, Any], base: Path, mock: bool) -> DeviceConfig:
                 or not (region[0] < region[2] and region[1] < region[3])):
             raise ConfigError(f"设备 {device_id} 的 screen_region 必须是 [x0, y0, x1, y1]，取值 0~1 且 x0<x1、y0<y1。")
         region = tuple(float(v) for v in region)
+    nav = raw.get("nav")
+    if nav is not None:
+        if (not isinstance(nav, dict) or not set(nav) <= {"home", "back", "recents"}
+                or not all(isinstance(v, list) and len(v) == 2
+                           and all(isinstance(c, (int, float)) and 0 <= c <= 1 for c in v) for v in nav.values())):
+            raise ConfigError(f"设备 {device_id} 的 nav 必须是 {{home/back/recents: [x, y]}}，取值 0~1。")
+        nav = {key: (float(v[0]), float(v[1])) for key, v in nav.items()}
     return DeviceConfig(
         id=device_id,
         name=str(raw.get("name") or device_id),
@@ -132,6 +141,7 @@ def _parse_device(raw: dict[str, Any], base: Path, mock: bool) -> DeviceConfig:
         adb_serial=str(raw.get("adb_serial") or "").strip(),
         apps=dict(apps),
         screen_region=region,
+        nav=nav,
     )
 
 

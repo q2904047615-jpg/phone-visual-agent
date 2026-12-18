@@ -93,6 +93,8 @@ h2 { font-size: 15px; font-weight: 600; }
 @keyframes ping { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
 .switch-row { display: flex; gap: 8px; align-items: center; margin: 12px 0 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .manual-buttons { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.manual-buttons.nav-buttons { grid-template-columns: repeat(3, 1fr); }
+.manual-buttons.swipe-buttons { grid-template-columns: repeat(4, 1fr); margin-top: 6px; }
 .manual-buttons button { padding: 6px 0; font-size: 13px; }
 .position-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 13px; color: var(--muted); }
 .position-row div { display: flex; flex-wrap: wrap; gap: 4px; }

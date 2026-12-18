@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Phone Agent SQLite backup daily
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+RandomizedDelaySec=5min
+Persistent=true
+Unit=phone-agent-backup.service
+
+[Install]
+WantedBy=timers.target

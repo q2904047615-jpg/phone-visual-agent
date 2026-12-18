@@ -5,6 +5,9 @@ from pathlib import Path
 
 POC_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = POC_ROOT.parent
+# A deployed release (ops/release.py) carries only poc/ and ops/ plus a REVISION file;
+# the Windows launchers at the repo root are not part of it.
+IN_RELEASE = (PROJECT_ROOT / "REVISION").is_file()
 
 
 class ProjectBootstrapContractTests(unittest.TestCase):
@@ -16,6 +19,7 @@ class ProjectBootstrapContractTests(unittest.TestCase):
         self.assertIn("test_frontend_browser_contract.js", manifest["scripts"]["test:browser"])
         self.assertIn("test_phase2_console_browser_contract.js", manifest["scripts"]["test:browser"])
 
+    @unittest.skipIf(IN_RELEASE, "repo-root launcher is not shipped in a release")
     def test_real_launcher_uses_typed_bootstrap_client(self) -> None:
         launcher = (PROJECT_ROOT / "启动机械臂网页控制台.cmd").read_text(encoding="utf-8")
 
@@ -31,6 +35,7 @@ class ProjectBootstrapContractTests(unittest.TestCase):
         self.assertIn("web_app:app", helper)
         self.assertIn("taskkill", helper)
 
+    @unittest.skipIf(IN_RELEASE, "repo-root launcher is not shipped in a release")
     def test_only_current_launcher_remains(self) -> None:
         self.assertEqual(
             ["启动机械臂网页控制台.cmd"],

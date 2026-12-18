@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image, ImageDraw
 from features.lucky_bag.flow import Flow, Page
 from features.lucky_bag.vision import Token, interpret, TemplateDetector
+from features.lucky_bag import vision as lucky_vision
 from features.lucky_bag.upstream import UpstreamDetector
 
 class FlowTests(unittest.TestCase):
@@ -75,6 +76,7 @@ class FlowTests(unittest.TestCase):
         self.assertTrue(page.lost)
         self.assertEqual((250,825),page.dismiss_button)
 
+    @unittest.skipIf(lucky_vision.cv2 is None, "OpenCV is only installed where the local lucky-bag feature runs")
     def test_template_matches_translated_and_scaled_icon(self):
         with TemporaryDirectory() as tmp:
             icon = Image.new('RGB',(36,40),'black')

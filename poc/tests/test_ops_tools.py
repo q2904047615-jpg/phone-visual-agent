@@ -156,6 +156,7 @@ class BackupPullTests(unittest.TestCase):
 
 
 class ReleaseToolTests(unittest.TestCase):
+    @unittest.skipUnless((REPO / ".git").exists(), "needs a git checkout (a deployed release has none)")
     def test_bundle_holds_poc_ops_and_the_revision_only(self):
         sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
         with tempfile.TemporaryDirectory() as tmp:
@@ -163,12 +164,13 @@ class ReleaseToolTests(unittest.TestCase):
             with tarfile.open(bundle) as archive:
                 names = archive.getnames()
                 self.assertEqual(sha, archive.extractfile("REVISION").read().decode().strip())
-            self.assertEqual({"poc", "ops", "REVISION"}, {n.split("/")[0] for n in names})
+            self.assertEqual({"poc", "ops", "trial.json", "REVISION"}, {n.split("/")[0] for n in names})
             self.assertIn("ops/server/release_switch.sh", names)
             root = release.install_connector_release(bundle, sha, Path(tmp) / "releases")
             self.assertEqual(sha, (root / "REVISION").read_text(encoding="ascii").strip())
             self.assertTrue((root / "poc" / "agent").is_dir())
             self.assertFalse((root / "ops").exists())
+            self.assertTrue((root / "trial.json").is_file())
 
     def test_release_name_and_log_parsing(self):
         name = release.release_name("0123456789abcdef" * 2 + "01234567", datetime(2026, 12, 18))

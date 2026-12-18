@@ -5,7 +5,7 @@ from pathlib import Path
 
 POC_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = POC_ROOT.parent
-# A deployed release (ops/release.py) carries only poc/ and ops/ plus a REVISION file;
+# A deployed release (ops/release.py) carries only poc/, ops/, trial.json and a REVISION file;
 # the Windows launchers at the repo root are not part of it.
 IN_RELEASE = (PROJECT_ROOT / "REVISION").is_file()
 

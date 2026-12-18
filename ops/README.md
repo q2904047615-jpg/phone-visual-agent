@@ -15,7 +15,7 @@ python ops/release.py rollback --name <发布名>  # 撤销某次发布，两边
 ```
 
 - 只能发布已经合进主线的提交。
-- 发布包名叫 `<日期>-<提交前 12 位>`，里面只有 `poc/`、`ops/` 和 `REVISION`。服务器上放在 `/opt/phone-agent/releases/<发布名>/`，本机放在 `%LOCALAPPDATA%\PhoneVisualAgent\connector\releases\<完整哈希>\`。
+- 发布包名叫 `<日期>-<提交前 12 位>`，里面只有 `poc/`、`ops/`、`trial.json` 和 `REVISION`。服务器上放在 `/opt/phone-agent/releases/<发布名>/`，本机放在 `%LOCALAPPDATA%\PhoneVisualAgent\connector\releases\<完整哈希>\`。
 - 有任务在跑、或者还有发给手机的命令没执行完，就不切换。
 - 切换前会备份：服务器的 `current` 指向、两个 env 文件、运维脚本、systemd 配置、runtime 和 dispatch 两个库，都放在 `/opt/phone-agent/state/backups/release-<发布名>/`；本机的连接器配置和 `windows.sqlite3` 也各备份一份，文件名带 `.before-<发布名>`。
 - 服务器切换后 90 秒内网站没恢复，会自动退回。连接器启动失败，两边一起退回。

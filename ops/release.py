@@ -7,7 +7,7 @@ Run from a checkout on the Windows PC that hosts the connector:
   python ops/release.py rollback --name NAME           undo the deploy NAME on both sides
   python ops/release.py status                         what runs where
 
-A release is named <yyyymmdd>-<sha12> and holds poc/, ops/ and REVISION (the full sha), so the
+A release is named <yyyymmdd>-<sha12> and holds poc/, ops/, trial.json and REVISION (the full sha), so the
 revision shown on the website is the git commit. Only commits already on mainline can be
 released: no hand-made patch stacks. The server side lives in ops/server/release_switch.sh;
 it refuses to switch while a task or phone command is running, keeps a backup per release
@@ -37,6 +37,7 @@ CONNECTOR_DIR = Path(os.environ.get("LOCALAPPDATA", "")) / "PhoneVisualAgent" / 
 CONNECTOR_TASK = "PhoneVisualAgent-DeviceConnector"
 BUILD_DIR = Path(tempfile.gettempdir()) / "phone-agent-releases"
 NAME = re.compile(r"^\d{8}-[0-9a-f]{12}$")
+BUNDLED = ("poc", "ops", "trial.json")
 TEST_ENV = ("ROBOT_WEB_MOCK=1 ROBOT_WEB_NO_BROWSER=1 DASHSCOPE_API_KEY= PYTHONUTF8=1 "
             "PHONE_VISUAL_AGENT_LEASE_DIR=/tmp/reltest-lease-{name} PYTHONPATH=.")
 
@@ -68,8 +69,11 @@ def release_name(sha: str, when: datetime | None = None) -> str:
 
 
 def build(sha: str, name: str, out_dir: Path = BUILD_DIR) -> Path:
-    """poc/ and ops/ exactly as committed (no line-ending conversion), plus REVISION."""
-    archive = subprocess.run(["git", "-C", str(REPO), "-c", "core.autocrlf=false", "archive", "--format=tar", sha, "poc", "ops"],
+    """poc/, ops/ and trial.json exactly as committed (no line-ending conversion), plus REVISION.
+
+    trial.json sits at the repo root and web/shared.py reads it at import time.
+    """
+    archive = subprocess.run(["git", "-C", str(REPO), "-c", "core.autocrlf=false", "archive", "--format=tar", sha, *BUNDLED],
                              capture_output=True)
     if archive.returncode:
         raise ReleaseError(archive.stderr.decode("utf-8", "replace"))
@@ -211,7 +215,7 @@ def install_connector_release(bundle: Path, sha: str, releases: Path) -> Path:
         return root
     staging = releases / f"{sha}.partial"
     with tarfile.open(bundle) as source:
-        members = [m for m in source.getmembers() if m.name.startswith("poc/") or m.name == "REVISION"]
+        members = [m for m in source.getmembers() if m.name.startswith("poc/") or m.name in ("REVISION", "trial.json")]
         source.extractall(staging, members=members, filter="data")
     staging.rename(root)
     return root

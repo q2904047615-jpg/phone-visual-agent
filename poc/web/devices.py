@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from contextlib import nullcontext
 from typing import Any, Mapping
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 from agent.infrastructure import (
     DeviceControllerRegistryError,
@@ -97,6 +97,18 @@ def select_device_machine_position(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if shared.runtime.device_task_registry.active_session(resolved_device):
         raise HTTPException(status_code=409, detail="该设备正在执行任务，暂不能切换机位。")
+    registry = shared.runtime.device_controllers
+    configured = next((item.get("configured_machine_position") for item in registry.descriptors()
+                       if item.get("device_id") == resolved_device), None)
+    if configured is not None and body.machine_position != configured:
+        # Each position holds its own phone (calibration, keys, ADB); moving this
+        # phone's identity to another position would tap that phone with the wrong settings.
+        raise HTTPException(status_code=409, detail=(
+            f"{body.machine_position}号机位不是这台手机的机位（{configured}号）；请选择那个机位上的手机。"))
+    for other, position in registry.arm_mates(resolved_device).items():
+        if shared.runtime.device_task_registry.active_session(other):
+            where = f"{position}号机位的手机" if position is not None else f"手机 {other}"
+            raise HTTPException(status_code=409, detail=f"机械臂正在给{where}做任务，请等它结束或先停止它。")
     try:
         with shared._supervised_hardware_lock(resolved_device):
             controller.select_machine_position(body.machine_position)
@@ -129,7 +141,7 @@ def _connector_device_allowed(connector_id: str, device_id: str) -> None:
 @router.get("/api/device-connector/v1/poll")
 async def device_connector_poll(
     request: Request,
-    device_id: str,
+    device_id: list[str] = Query(...),
     x_connector_id: str | None = Header(default=None, alias="X-Connector-Id"),
     x_connector_timestamp: str | None = Header(default=None, alias="X-Connector-Timestamp"),
     x_connector_signature: str | None = Header(default=None, alias="X-Connector-Signature"),
@@ -137,7 +149,12 @@ async def device_connector_poll(
 ) -> Response:
     store = _connector_store()
     connector_id = str(x_connector_id or "").strip()
-    _connector_device_allowed(connector_id, device_id)
+    # One connector may serve several phones on its arm; it polls for all of them at once.
+    device_ids = list(dict.fromkeys(str(item or "").strip() for item in device_id))
+    if not device_ids or len(device_ids) > 10:
+        raise HTTPException(status_code=400, detail="device_id 数量无效。")
+    for item in device_ids:
+        _connector_device_allowed(connector_id, item)
     try:
         store.authenticate(connector_id=connector_id, method="GET",
                            target=request.url.path + ("?" + request.url.query if request.url.query else ""),
@@ -145,7 +162,7 @@ async def device_connector_poll(
                            body=b"", signature=x_connector_signature or "")
     except ConnectorProtocolError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
-    command = store.claim(connector_id=connector_id, device_id=device_id)
+    command = store.claim(connector_id=connector_id, device_ids=device_ids)
     if command is None:
         return Response(status_code=204)
     return Response(content=json.dumps(command, ensure_ascii=False, separators=(",", ":")),

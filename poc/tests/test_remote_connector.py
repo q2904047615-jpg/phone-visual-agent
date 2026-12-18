@@ -220,16 +220,19 @@ class RemoteConnectorTests(unittest.TestCase):
             self.assertFalse(proxy.device_status()["controller_online"])
 
     def test_restart_restores_completed_position_without_replaying_a_command(self):
-        proxy = RemoteRobotController(device_id=DEVICE, connector_id=CONNECTOR, store=self.store, machine_position=1)
-        self.assertEqual(proxy.machine_position, 1)
+        proxy = RemoteRobotController(device_id=DEVICE, connector_id=CONNECTOR, store=self.store, machine_position=None)
+        self.assertIsNone(proxy.machine_position)
         self.assertFalse(self.store.path.exists())
         for position in (2, 10):
             cid = self.enqueue(args={'machine_position': position})
             self.store.claim(connector_id=CONNECTOR, device_id=DEVICE)
             self.assertTrue(self.store.complete(connector_id=CONNECTOR, result=self.result(cid)))
             restarted = ConnectorCommandStore(self.store.path, secret='fixture-secret')
-            restored = RemoteRobotController(device_id=DEVICE, connector_id=CONNECTOR, store=restarted, machine_position=1)
+            restored = RemoteRobotController(device_id=DEVICE, connector_id=CONNECTOR, store=restarted, machine_position=None)
             self.assertEqual(restored.machine_position, position)
+            # A phone fixed to a position keeps it: an old manual switch never moves its identity.
+            fixed = RemoteRobotController(device_id=DEVICE, connector_id=CONNECTOR, store=restarted, machine_position=1)
+            self.assertEqual(fixed.machine_position, 1)
             self.assertIsNone(restarted.claim(connector_id=CONNECTOR, device_id=DEVICE))
         self.assertIsNone(self.store.last_confirmed_machine_position(connector_id='other', device_id=DEVICE))
         self.assertIsNone(self.store.last_confirmed_machine_position(connector_id=CONNECTOR, device_id='other'))
@@ -393,8 +396,8 @@ class CommandStorePruneTests(unittest.TestCase):
 
 class FakeHardware(RobotController):
     """Exercises the actual physical gate without Windows, models or devices."""
-    def __init__(self):
-        super().__init__(device_id=DEVICE)
+    def __init__(self, device_id=DEVICE):
+        super().__init__(device_id=device_id)
         self.frame = Image.new("RGB", (32, 64), (34, 68, 102))
         self.calls = []
 

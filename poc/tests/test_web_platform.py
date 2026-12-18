@@ -174,11 +174,39 @@ class ApiEndToEndTests(_BaseApiEndToEndTests):
         response = self.client.post(
             "/api/device/device-local-01/machine-position",
             headers=self.headers,
-            json={"machine_position": 7},
+            json={"machine_position": 1},
         )
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["machine_position"], 7)
+        self.assertEqual(response.json()["machine_position"], 1)
         self.assertEqual(response.json()["status"]["controller_online"], True)
+
+    def test_phone_with_a_fixed_position_cannot_be_moved_to_another(self) -> None:
+        # Position 7 belongs to another phone (or none): moving phone 1's
+        # calibration there would tap the wrong phone.
+        response = self.client.post(
+            "/api/device/device-local-01/machine-position",
+            headers=self.headers,
+            json={"machine_position": 7},
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("不是这台手机的机位（1号）", response.json()["detail"])
+        controller = shared.runtime.controller_for_device("device-local-01")
+        self.assertEqual(1, controller.machine_position)
+
+    def test_arm_is_not_moved_while_another_phone_under_it_has_a_task(self) -> None:
+        tasks = shared.runtime.device_task_registry
+        with (
+            patch.object(shared.runtime.device_controllers, "arm_mates", return_value={"device-local-02": 2}),
+            patch.object(tasks, "active_session",
+                         side_effect=lambda device: "task-2" if device == "device-local-02" else None),
+        ):
+            response = self.client.post(
+                "/api/device/device-local-01/machine-position",
+                headers=self.headers,
+                json={"machine_position": 1},
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("机械臂正在给2号机位的手机做任务", response.json()["detail"])
 
     def test_read_only_session_routes_require_control_token(self) -> None:
         missing_task = self.client.get("/api/agent/generic-supervised/start-async/missing", headers={'X-Control-Plane-Token': ''})

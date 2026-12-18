@@ -5,7 +5,7 @@ from contextlib import contextmanager
 import hashlib
 from pathlib import Path
 import threading
-from typing import Iterator
+from typing import Callable, Iterator, Mapping
 
 from agent.domain import DeviceTaskRegistryError
 from agent.domain.session import TERMINAL_SESSION_STATUSES
@@ -17,7 +17,11 @@ class DeviceTaskRegistry:
 
     TERMINAL_STATUSES = TERMINAL_SESSION_STATUSES
 
-    def __init__(self, *, lease_directory: Path | None=None) -> None:
+    def __init__(self, *, lease_directory: Path | None=None,
+                 arm_mates: Callable[[str], Mapping[str, int | None]] | None=None) -> None:
+        # Phones under one arm run one task at a time: ``arm_mates`` names the
+        # other phones (and their positions) sharing a phone's arm.
+        self._arm_mates = arm_mates
         self._guard = threading.RLock()
         self._locks: dict[str, threading.RLock] = {}
         self._active: dict[str, str] = {}
@@ -45,6 +49,7 @@ class DeviceTaskRegistry:
             active = self._active.get(device)
             reject_if(active is not None and active != session, DeviceTaskRegistryError(f'设备 {device} 已有活动任务：{active}。'))
             if active is None:
+                self._reject_busy_arm(device, session)
                 self._epochs[device] = self._epochs.get(device, 0) + 1
             epoch = self._epochs.get(device, 1)
             lease_path = self._lease_path(device)
@@ -58,6 +63,16 @@ class DeviceTaskRegistry:
                 self._leases[device] = lease
             self._active[device] = session
             self._locks.setdefault(device, threading.RLock())
+
+    def _reject_busy_arm(self, device: str, session: str) -> None:
+        if self._arm_mates is None:
+            return
+        for other, position in (self._arm_mates(device) or {}).items():
+            owner = self.active_session(other)
+            if owner is not None and owner != session:
+                where = f"{position}号机位的手机" if position is not None else f"手机 {other}"
+                raise DeviceTaskRegistryError(
+                    f"机械臂正在给{where}做任务，同一条机械臂一次只做一台；请等它结束或先停止它。")
 
     def release(self, device_id: str, session_id: str) -> None:
         device = self._id(device_id, "device_id")

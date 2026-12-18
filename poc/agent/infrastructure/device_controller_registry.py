@@ -39,8 +39,15 @@ class DeviceControllerRegistry:
         from agent.infrastructure.remote_connector import ConnectorCommandStore, RemoteRobotController
 
         self.default_device_id = str(payload.get('default_device_id') or '').strip()
+        # The global controller_config system-key ratios were measured on one
+        # phone; every other phone must carry its own ``navigation`` block.
+        self.global_navigation_device_id = str(payload.get('global_navigation_device_id')
+                                               or self.default_device_id).strip()
+        from agent.infrastructure.robot_controller import validate_navigation
         self._controllers: dict[str, RobotController] = {}
         self._descriptors: dict[str, dict[str, Any]] = {}
+        # device_id -> the seller window (one physical arm) it shares with other phones.
+        self._arms: dict[str, str] = {}
         window_positions: dict[str, set[int | None]] = {}
         # The operation lock is inspected through ``locked()`` by the runtime
         # status endpoint, so keep it as a plain Lock. Capture remains
@@ -71,6 +78,12 @@ class DeviceControllerRegistry:
                 machine_position = raw_machine_position
             reject_if(not device_id or device_id in self._controllers, DeviceControllerRegistryError('设备注册表存在空或重复的 device_id。'))
             connector_id = str(raw.get("connector_id") or "").strip()
+            try:
+                navigation = validate_navigation(raw.get("navigation"))
+            except ValueError as exc:
+                raise DeviceControllerRegistryError(f'设备 {device_id or "missing"} 的 {exc}') from exc
+            navigation_options = {"navigation": navigation,
+                                  "navigation_required": device_id != self.global_navigation_device_id}
             effective_window = connector_id + ":" + (window_title or "__default_window__")
             existing_positions = window_positions.get(effective_window)
             if existing_positions is not None:
@@ -97,21 +110,26 @@ class DeviceControllerRegistry:
                 controller = RemoteRobotController(device_id=device_id, connector_id=connector_id, store=connector_store,
                     verified_actions=verified_actions, machine_position=machine_position,
                     operation_lock=operation_lock, capture_lock=capture_lock,
-                    calibration_path=calibration_path, **({"title": window_title} if window_title else {}))
+                    calibration_path=calibration_path, **navigation_options,
+                    **({"title": window_title} if window_title else {}))
             elif mock:
                 controller = MockRobotController(device_id=device_id)
             elif window_title:
                 controller = RobotController(window_title, calibration_path=calibration_path,
                     verified_actions=verified_actions, device_id=device_id, machine_position=machine_position,
-                    operation_lock=operation_lock, capture_lock=capture_lock)
+                    operation_lock=operation_lock, capture_lock=capture_lock, **navigation_options)
             else:
                 controller = RobotController(calibration_path=calibration_path, verified_actions=verified_actions,
                     device_id=device_id, machine_position=machine_position, operation_lock=operation_lock,
-                    capture_lock=capture_lock)
+                    capture_lock=capture_lock, **navigation_options)
             self._controllers[device_id] = controller
+            self._arms[device_id] = effective_window
             self._descriptors[device_id] = {'device_id': device_id, 'window_title': window_title,
                 'connector_id': connector_id,
                 'machine_position': machine_position, 'calibration_path': str(calibration_path),
+                # The position this phone is fixed to (None = follows manual selection).
+                'configured_machine_position': machine_position,
+                'navigation_configured': bool(navigation),
                 'verified_actions': sorted(controller.verified_actions)}
         reject_if(not self._controllers or self.default_device_id not in self._controllers, DeviceControllerRegistryError('设备注册表必须包含已启用的 default_device_id。'))
 
@@ -159,10 +177,25 @@ class DeviceControllerRegistry:
             return RemoteRobotController(device_id=resolved_device, connector_id=original.connector_id,
                 store=original.store, title=original.title, calibration_path=original.calibration_path,
                 verified_actions=verified_actions, machine_position=original.machine_position,
-                operation_lock=original.operation_lock, capture_lock=original.capture_lock)
+                operation_lock=original.operation_lock, capture_lock=original.capture_lock,
+                navigation=original.navigation, navigation_required=original.navigation_required)
+        # Keep the station, locks and system-key positions: an acceptance trial
+        # on phone 2 must not touch whatever station happens to be selected.
         return RobotController(descriptor['window_title'] or original.title,
             calibration_path=Path(descriptor['calibration_path']), verified_actions=verified_actions,
-            device_id=resolved_device)
+            device_id=resolved_device, machine_position=original.machine_position,
+            operation_lock=original.operation_lock, capture_lock=original.capture_lock,
+            navigation=original.navigation, navigation_required=original.navigation_required)
+
+    def arm_of(self, device_id: str) -> str | None:
+        """Key of the physical arm this phone sits under; phones with the same key share one arm."""
+        return self._arms.get(str(device_id or "").strip())
+
+    def arm_mates(self, device_id: str) -> dict[str, int | None]:
+        """Other enabled phones under the same arm, with their seller positions."""
+        arm = self.arm_of(device_id)
+        return {other: self._controllers[other].machine_position
+                for other, key in sorted(self._arms.items()) if key == arm and other != device_id}
 
     def descriptors(self) -> list[dict[str, Any]]:
         descriptors: list[dict[str, Any]] = []

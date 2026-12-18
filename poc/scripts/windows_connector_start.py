@@ -50,8 +50,31 @@ def release_path(config):
     return root / 'poc'
 
 
+def device_ids(config):
+    """Phones this connector serves: ``device_ids`` (several phones on one arm) or the single ``device_id``."""
+    values = config.get('device_ids') or [config.get('device_id')]
+    if not isinstance(values, list) or not values or not all(isinstance(v, str) and v.strip() for v in values):
+        raise StartupError('device_ids_invalid')
+    return [v.strip() for v in values]
+
+
+def local_file(config, key):
+    """Optional per-PC file kept outside the release (serials, calibrations): never in the public repo."""
+    value = config.get(key)
+    if not value:
+        return None
+    path = Path(value)
+    if not path.is_absolute() or not path.is_file():
+        raise StartupError(key + '_missing')
+    return path
+
+
 def run(config, logger):
     poc = release_path(config)
+    devices = device_ids(config)
+    registry = local_file(config, 'device_registry') or poc / 'device_registry.json'
+    text_registry = local_file(config, 'adb_keyboard_registry')
+    app_registry = local_file(config, 'app_package_registry')
     secret = load_credential(config)
     # Only the pinned release is added, not the development checkout.
     sys.path.insert(0, str(poc))
@@ -59,10 +82,10 @@ def run(config, logger):
     from agent.infrastructure.remote_connector_worker import DeviceConnector
 
     with DeviceConnector(base_url=config['base_url'], connector_id=config['connector_id'],
-                         secret=secret, device_id=config['device_id'],
-                         registry_path=poc / 'device_registry.json',
+                         secret=secret, device_ids=devices, registry_path=registry,
+                         text_registry_path=text_registry, app_registry_path=app_registry,
                          journal_path=Path(config['journal'])) as worker:
-        logger.info('connector_started revision=%s', config['revision'])
+        logger.info('connector_started revision=%s devices=%s', config['revision'], ','.join(devices))
         delay = .25
         disconnected = False
         while True:

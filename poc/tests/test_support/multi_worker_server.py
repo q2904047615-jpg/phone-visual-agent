@@ -104,6 +104,9 @@ def run_server(role, directory, listener, executor_port, ready, connector_mode=F
             shared.runtime.controller = remote
             shared.runtime.device_controllers._controllers["device-local-01"] = remote
             shared.runtime.device_controllers._descriptors["device-local-01"]["connector_id"] = "windows-local-01"
+            # This fixture drives one phone that follows manual position selection
+            # (no fixed seller position), so positions 2 and 10 stay reachable.
+            shared.runtime.device_controllers._descriptors["device-local-01"]["configured_machine_position"] = None
         ready.send({"pid":os.getpid(), "role":"executor", "identities":identities})
     server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False,
                                           proxy_headers=True, forwarded_allow_ips="127.0.0.1"))

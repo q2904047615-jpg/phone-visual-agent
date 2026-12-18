@@ -1120,10 +1120,27 @@ function currentMachinePosition() {
   return Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
 }
 
+function configuredPosition(device) {
+  const value = device?.configured_machine_position;
+  return Number.isInteger(value) && value >= 1 && value <= 10 ? value : null;
+}
+
+// Phones fixed to a seller position: each position button picks that phone.
+function deviceAtPosition(position) {
+  const devices = Array.isArray(state.device?.devices) ? state.device.devices : [];
+  return devices.find(item => configuredPosition(item) === position) || null;
+}
+
+function positionsPickPhones() {
+  const devices = Array.isArray(state.device?.devices) ? state.device.devices : [];
+  return devices.some(item => configuredPosition(item) !== null);
+}
+
 function renderMachinePositions() {
   const container = document.querySelector("#machinePositionButtons");
   if (!container) return;
   const selected = currentMachinePosition();
+  const pickPhones = positionsPickPhones();
   const view = sessionView();
   const controllerOnline = Boolean(currentDeviceDescriptor()?.controller_online ?? state.device?.controller_online);
   // Position selection targets the seller controller toolbar; camera readiness
@@ -1134,11 +1151,16 @@ function renderMachinePositions() {
     const position = index + 1;
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `machine-position-button${selected === position ? " active" : ""}`;
+    const phone = pickPhones ? deviceAtPosition(position) : null;
+    const empty = pickPhones && !phone;
+    button.className = `machine-position-button${selected === position ? " active" : ""}${empty ? " empty" : ""}`;
     button.textContent = String(position);
-    button.setAttribute("aria-label", `切换到${position}号机位`);
+    button.setAttribute("aria-label", phone
+      ? `切换到${position}号机位的手机 ${phone.device_id}`
+      : empty ? `${position}号机位没有启用的手机` : `切换到${position}号机位`);
+    button.title = phone ? String(phone.device_id) : empty ? "这个机位没有启用的手机" : "";
     button.setAttribute("aria-pressed", selected === position ? "true" : "false");
-    button.disabled = disabled;
+    button.disabled = disabled || empty;
     button.addEventListener("click", () => selectMachinePosition(position));
     return button;
   }));
@@ -1146,6 +1168,17 @@ function renderMachinePositions() {
 
 async function selectMachinePosition(position) {
   if (state.busy) return;
+  const phone = positionsPickPhones() ? deviceAtPosition(position) : null;
+  if (positionsPickPhones() && !phone) return;
+  if (phone && phone.device_id !== state.deviceId) {
+    await switchDevice(String(phone.device_id));
+    const view = sessionView();
+    if (view && !view.isTerminal) {
+      // That phone has an unfinished task; its next step moves the arm itself.
+      toast(`已切换到${position}号机位的手机，它还有未完成的任务。`);
+      return;
+    }
+  }
   state.busy = true;
   render();
   try {
@@ -2812,6 +2845,10 @@ document.querySelector("#deviceId").addEventListener("change", async event => {
     render();
     return;
   }
+  await switchDevice(requestedDeviceId);
+});
+
+async function switchDevice(requestedDeviceId) {
   state.deviceId = requestedDeviceId;
   localStorage.setItem(devicePreferenceKey, state.deviceId);
   state.supervisedSession = null;
@@ -2827,7 +2864,7 @@ document.querySelector("#deviceId").addEventListener("change", async event => {
   if (!state.supervisedSession) await restoreCapabilityTrial();
   render();
   refreshPreview();
-});
+}
 document.querySelector("#agentText").addEventListener("keydown", event => {
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter") handleComposerSend();
 });

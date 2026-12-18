@@ -35,6 +35,8 @@ MAINLINE = "origin/codex/platform-policy-verifier-20261013"
 REMOTE_RELEASES = "/opt/phone-agent/releases"
 CONNECTOR_DIR = Path(os.environ.get("LOCALAPPDATA", "")) / "PhoneVisualAgent" / "connector"
 CONNECTOR_TASK = "PhoneVisualAgent-DeviceConnector"
+# The scheduled task runs this copy, not the one inside a release.
+LAUNCHER = "windows_connector_start.py"
 BUILD_DIR = Path(tempfile.gettempdir()) / "phone-agent-releases"
 NAME = re.compile(r"^\d{8}-[0-9a-f]{12}$")
 BUNDLED = ("poc", "ops", "trial.json")
@@ -232,10 +234,25 @@ def switch_connector(bundle: Path, sha: str, name: str) -> dict:
     root = install_connector_release(bundle, sha, CONNECTOR_DIR / "releases")
     config_backup.write_text(config_path.read_text(encoding="utf-8-sig"), encoding="utf-8")
     backup_journal(journal, journal_backup)
+    launcher_backup = install_launcher(root, name, CONNECTOR_DIR)
     config.update(release_root=str(root), revision=sha, server_release=f"{REMOTE_RELEASES}/{name}/poc")
     config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     start_connector(sha, Path(config["log"]))
-    return {"release_root": str(root), "config_backup": str(config_backup), "journal_backup": str(journal_backup)}
+    return {"release_root": str(root), "config_backup": str(config_backup), "journal_backup": str(journal_backup),
+            "launcher_backup": str(launcher_backup) if launcher_backup else None}
+
+
+def install_launcher(root: Path, name: str, connector_dir: Path) -> Path | None:
+    """Put the release's launcher where the scheduled task runs it; keep the old one for rollback."""
+    launcher = connector_dir / LAUNCHER
+    backup = connector_dir / f"{LAUNCHER}.before-{name}"
+    new = (root / "poc" / "scripts" / LAUNCHER).read_bytes()
+    if launcher.exists():
+        if launcher.read_bytes() == new:
+            return None
+        backup.write_bytes(launcher.read_bytes())
+    launcher.write_bytes(new)
+    return backup if backup.exists() else None
 
 
 def restore_connector(name: str, *, restore_journal: bool) -> None:
@@ -252,6 +269,9 @@ def restore_connector(name: str, *, restore_journal: bool) -> None:
         if journal_backup.exists():
             backup_journal(journal_backup, journal)
     config_path.write_text(config_backup.read_text(encoding="utf-8-sig"), encoding="utf-8")
+    launcher_backup = CONNECTOR_DIR / f"{LAUNCHER}.before-{name}"
+    if launcher_backup.exists():
+        (CONNECTOR_DIR / LAUNCHER).write_bytes(launcher_backup.read_bytes())
     start_connector(old["revision"], Path(old["log"]))
 
 

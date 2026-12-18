@@ -181,13 +181,15 @@ class ReleaseToolTests(unittest.TestCase):
             log.write_text("2026-12-18 10:00:00,1 INFO old\n2026-12-18 10:05:00,1 INFO connector_started revision=x\n", encoding="utf-8")
             self.assertEqual(1, len(release.log_lines_since(log, datetime(2026, 12, 18, 10, 1))))
 
-    @unittest.skipUnless(shutil.which("bash"), "bash not available")
-    def test_server_scripts_parse(self):
+    def test_server_scripts_keep_lf_and_parse(self):
+        # On Windows runners `bash` may be the WSL launcher without a distro, so only Linux parses.
+        parse = sys.platform != "win32" and shutil.which("bash")
         for script in ("ops/server/release_switch.sh", "ops/server/phone-agent-backup"):
             with self.subTest(script=script):
                 text = (REPO / script).read_bytes()
                 self.assertNotIn(b"\r\n", text, "server scripts must keep LF line endings")
-                self.assertEqual(0, subprocess.run(["bash", "-n"], input=text, capture_output=True).returncode)
+                if parse:
+                    self.assertEqual(0, subprocess.run(["bash", "-n"], input=text, capture_output=True).returncode)
 
 
 if __name__ == "__main__":

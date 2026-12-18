@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+# Stable state directory: never derive live data paths from the release symlink.
+# The release script installs production_backup.py from the same commit as the release.
+exec /opt/phone-agent/venv/bin/python \
+  /opt/phone-agent/state/maintenance/production-backup/production_backup.py backup \
+  --state-dir /opt/phone-agent/state/runtime \
+  --backup-dir /opt/phone-agent/state/backups

@@ -175,17 +175,17 @@ def evaluate_device_registry(path: Path, *, real_evidence: bool = False) -> GARe
     ga_scope = (
         ReadinessCheck("multi_device_runtime_contract", "pass",
                        "设备租约、fencing epoch、资源隔离和共享机械窗口锁已有离线合同。",
-                       ("poc/test_device_exclusivity.py", "poc/test_device_runtime_resources.py")),
+                       ("poc/tests/test_device_exclusivity.py", "poc/tests/test_device_runtime_resources.py")),
         ReadinessCheck("multi_device_physical_acceptance", "pass" if physical_status == "pass" else "blocked",
                        "等待真实第二机位及独立校准证据。" if physical_status != "pass" else "真实多设备证据已登记。"),
         ReadinessCheck("users_teams_permissions", "pass", "用户/团队/角色权限、主体会话、会话撤销、资源隔离和 Runtime 主体上下文已接入本机 Control Plane。",
-                       ("poc/test_control_plane_contract.py", "poc/test_control_plane_api.py", "poc/test_website_access_policy.py")),
+                       ("poc/tests/test_control_plane_contract.py", "poc/tests/test_control_plane_api.py", "poc/tests/test_website_access_policy.py")),
         ReadinessCheck("quotas_billing", "pass", "Runtime 启动原子预留、终态用量结算、释放、结算幂等和 CNY 估算账本已接入；未调用支付或外部计费服务。",
-                       ("poc/test_runtime_quota_billing.py", "poc/test_control_plane_contract.py", "poc/test_control_plane_api.py")),
+                       ("poc/tests/test_runtime_quota_billing.py", "poc/tests/test_control_plane_contract.py", "poc/tests/test_control_plane_api.py")),
         ReadinessCheck("api_sdk", "pass", "API/SDK 版本、幂等、错误封套、主体会话、撤销、GitHub OAuth 映射和本机读写路由已验证。",
-                       ("poc/test_control_plane_contract.py", "poc/test_control_plane_api.py", "poc/test_github_oauth_provider.py", "docs/control_plane_offline_contract.md")),
+                       ("poc/tests/test_control_plane_contract.py", "poc/tests/test_control_plane_api.py", "poc/tests/test_github_oauth_provider.py", "docs/control_plane_offline_contract.md")),
         ReadinessCheck("version_rollback", "pass", "平台发布版本账本、活动任务阻断、目标版本已加载校验和显式提交回滚合同已接入；不会自动改写 Git 工作树。",
-                       ("poc/test_runtime_quota_billing.py", "poc/web/accounts.py")),
+                       ("poc/tests/test_runtime_quota_billing.py", "poc/web/accounts.py")),
     )
     return GAReadinessReport(
         protocol_version=GA_READINESS_PROTOCOL,

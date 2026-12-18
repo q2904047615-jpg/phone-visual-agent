@@ -1,0 +1,21 @@
+[Unit]
+Description=Phone Visual Agent Runtime Executor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/phone-agent/current
+EnvironmentFile=-/etc/phone-agent/phone-agent-owner.env
+Environment=PYTHONPATH=/opt/phone-agent/current
+ExecStart=/opt/phone-agent/venv/bin/python -m uvicorn single_executor:create_app --factory --host 127.0.0.1 --port 8767 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=3
+UMask=027
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

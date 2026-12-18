@@ -14,11 +14,11 @@ Qwen 接收整任务、本会话实际执行历史和新截图，同次响应给
 在本目录已有依赖环境中运行（不需要 Windows、机械臂、ADB 设备或 Qwen 凭据）：
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s . -p "test_*.py"
+.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t tests -p "test_*.py"
 npm test
 ```
 
-Linux/macOS 使用 `python3 -m unittest discover -s . -p 'test_*.py'`。CI 会在
+Linux/macOS 使用 `python3 -m unittest discover -s tests -t tests -p 'test_*.py'`。CI 会在
 `ROBOT_WEB_MOCK=1` 下执行同一套 Python 测试，并在 Ubuntu 安装 Playwright Chromium 后执行
 前端单元和浏览器合同测试；Windows job 额外验证 Win32 适配器的导入、ABI 和边界。测试不会发起模型网络请求或物理动作。
 

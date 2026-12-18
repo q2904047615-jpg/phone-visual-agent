@@ -1,6 +1,6 @@
 # 夹具与历史证据
 
-当前自动回归的正式输入主要在 test_fixtures/、frontend_contract_fixtures/ 和 evals/（相对 poc）。
+当前自动回归的正式输入主要在 tests/test_fixtures/、tests/frontend_contract_fixtures/ 和 evals/（相对 poc）。
 
 本目录 semantic_ir/role_aware_risk_cases.json 是旧语义风险台账引用的原始证据，无运行或测试加载。保留用于核对历史，不恢复为 TaskSemanticIR 运行入口或当前风险策略。
 

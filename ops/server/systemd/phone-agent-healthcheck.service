@@ -1,0 +1,13 @@
+[Unit]
+Description=Phone Agent health check with alerts
+After=phone-agent.service
+Wants=phone-agent.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+# Alert channels (WeCom webhook and/or SMTP). Optional: without it, messages only go to the journal.
+EnvironmentFile=-/etc/phone-agent/alert.env
+ExecStart=/usr/bin/python3 /opt/phone-agent/state/maintenance/phone_agent_health.py
+SyslogIdentifier=phone-agent-healthcheck

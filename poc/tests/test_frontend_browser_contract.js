@@ -74,6 +74,54 @@ test("machine position controls select a position and refresh its preview", { ti
   }
 });
 
+test("position buttons pick the phone fixed at that position", { timeout: 30000 }, async () => {
+  const server = createServer();
+  const { browser, page } = await launchFixturePage(server);
+  const submitted = [];
+  let arm = 1;
+  try {
+    await page.route("**/api/device", route => route.fulfill({ json: {
+      controller_online: true, camera_online: true, busy: false,
+      default_device_id: "phone-01",
+      devices: [
+        { device_id: "phone-01", machine_position: 1, configured_machine_position: 1, controller_online: true },
+        { device_id: "phone-02", machine_position: 2, configured_machine_position: 2, controller_online: true },
+      ],
+      generic_supervised_execution: { active_sessions: [] },
+    } }));
+    await page.route("**/api/device/*/machine-position", async route => {
+      const deviceId = decodeURIComponent(route.request().url().split("/api/device/")[1].split("/")[0]);
+      const body = route.request().postDataJSON();
+      submitted.push([deviceId, body.machine_position]);
+      arm = body.machine_position;
+      await route.fulfill({ json: { device_id: deviceId, machine_position: body.machine_position } });
+    });
+    await page.evaluate(async () => { await refreshDevice(); render(); });
+    for (const empty of [3, 10]) {
+      assert.equal(await page.getByRole("button", { name: `${empty}号机位没有启用的手机`, exact: true }).isDisabled(), true);
+    }
+    assert.equal(await page.getByRole("button", { name: "切换到1号机位的手机 phone-01", exact: true }).getAttribute("aria-pressed"), "true");
+    let posted = page.waitForRequest(request => request.url().includes("/machine-position"), { timeout: 10000 });
+    await page.getByRole("button", { name: "切换到2号机位的手机 phone-02", exact: true }).click();
+    await posted;
+    await page.waitForFunction(() => !state.busy);
+    assert.equal(await page.getByRole("button", { name: "切换到2号机位的手机 phone-02", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.deepEqual(submitted, [["phone-02", 2]]);
+    assert.equal(await page.locator("#deviceId").inputValue(), "phone-02");
+    assert.equal(await page.evaluate(() => state.deviceId), "phone-02");
+    assert.equal(arm, 2);
+    posted = page.waitForRequest(request => request.url().includes("/machine-position"), { timeout: 10000 });
+    await page.getByRole("button", { name: "切换到1号机位的手机 phone-01", exact: true }).click();
+    await posted;
+    await page.waitForFunction(() => state.deviceId === "phone-01" && !state.busy);
+    assert.deepEqual(submitted, [["phone-02", 2], ["phone-01", 1]]);
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }

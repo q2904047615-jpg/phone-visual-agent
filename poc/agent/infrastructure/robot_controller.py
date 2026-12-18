@@ -113,15 +113,40 @@ def load_controller_config() -> dict[str, Any]:
     return _deep_merge(DEFAULT_CONTROLLER_CONFIG, raw)
 
 
+NAVIGATION_KEYS = frozenset(f'android_{name}_{axis}_ratio' for name in ('back', 'home', 'recents')
+                            for axis in ('x', 'y'))
+
+
+def validate_navigation(navigation: Any) -> dict[str, float]:
+    """Accept only known system-key ratios inside the camera frame."""
+    if navigation is None:
+        return {}
+    reject_if(not isinstance(navigation, dict), ValueError('navigation 必须是对象。'))
+    unknown = set(navigation) - NAVIGATION_KEYS
+    reject_if(unknown, ValueError('navigation 包含未知键：' + ', '.join(sorted(unknown))))
+    result: dict[str, float] = {}
+    for key, value in navigation.items():
+        reject_if(isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= float(value) <= 1,
+            ValueError(f'navigation.{key} 必须是0到1之间的数。'))
+        result[key] = float(value)
+    for name in ('back', 'home', 'recents'):
+        pair = {f'android_{name}_x_ratio', f'android_{name}_y_ratio'}
+        reject_if(len(pair & set(result)) == 1, ValueError(f'navigation 的 {name} 必须同时给出 x 和 y。'))
+    return result
+
+
 class RobotController:
     """Safe, single-machine adapter used by the local web task worker."""
 
     def __init__(self, title: str=seller_gui.DEFAULT_WINDOW_TITLE, *, calibration_path: Path | None=None,
         verified_actions: set[str] | frozenset[str] | None=None, device_id: str,
         machine_position: int | None=None, operation_lock: threading.Lock | None=None,
-        capture_lock: threading.RLock | None=None) -> None:
+        capture_lock: threading.RLock | None=None, navigation: dict[str, float] | None=None,
+        navigation_required: bool=False) -> None:
         self.title = title
         self.device_id = str(device_id or "").strip()
+        self.navigation = validate_navigation(navigation)
+        self.navigation_required = bool(navigation_required)
         reject_if(machine_position is not None and (isinstance(machine_position, bool)
             or not isinstance(machine_position, int) or not 1 <= machine_position <= 10),
             ValueError("卖家机位必须是1到10之间的整数。"))
@@ -227,6 +252,16 @@ class RobotController:
         if self.machine_position is None or self._machine_position_ready:
             return
         self.select_machine_position(self.machine_position)
+
+    def observed_machine_position(self) -> int | None:
+        """The position the seller toolbar shows selected; None when it cannot be read.
+
+        Read-only: never activates the window or clicks. The toolbar is unreadable
+        while the window is minimised or covered, so callers must treat None as
+        "unknown", not as a mismatch.
+        """
+        hwnd, _title = seller_gui.find_window(self.title)
+        return seller_gui.read_machine_position(hwnd)
 
     def _checkpoint(self) -> None:
         reject_if(self.stop_event.is_set(), RobotWorkflowError("用户已请求停止任务。"))
@@ -484,11 +519,20 @@ class RobotController:
     def vision_android_recent_apps(self) -> tuple[int, int]:
         return self._vision_system_navigation('open_recent_apps', 'android_recents', 'Android系统最近任务')
 
+    def navigation_ratio(self, config_prefix: str) -> tuple[float, float]:
+        """Per-device system-key position; the global one only fits the phone it was measured on."""
+        keys = (f'{config_prefix}_x_ratio', f'{config_prefix}_y_ratio')
+        if all(key in self.navigation for key in keys):
+            return float(self.navigation[keys[0]]), float(self.navigation[keys[1]])
+        reject_if(self.navigation_required, RobotWorkflowError(
+            f'设备 {self.device_id} 未配置自己的系统键位置（{config_prefix}），拒绝使用其他手机的位置。'))
+        cfg = load_controller_config()
+        return float(cfg[keys[0]]), float(cfg[keys[1]])
+
     def _vision_system_navigation(self, action: str, config_prefix: str, label: str) -> tuple[int, int]:
         self._require_verified_action(action, label)
-        cfg = load_controller_config()
-        return self._vision_nav_tap(float(cfg[f'{config_prefix}_x_ratio']), float(cfg[f'{config_prefix}_y_ratio']),
-            action=action)
+        x_ratio, y_ratio = self.navigation_ratio(config_prefix)
+        return self._vision_nav_tap(x_ratio, y_ratio, action=action)
 
     def _vision_swipe(self, direction: str) -> None:
         self._require_verified_action("swipe", "滑动")

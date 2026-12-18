@@ -131,7 +131,10 @@ class Runtime:
         self.generic_scene_observer = SingleStepGenericSceneObserver(
             self.vision_provider, gateway=self.model_gateway
         )
-        self.device_task_registry = DeviceTaskRegistry(lease_directory=SHARED_DEVICE_LEASE_DIR)
+        self.device_task_registry = DeviceTaskRegistry(
+            lease_directory=SHARED_DEVICE_LEASE_DIR,
+            arm_mates=self.device_controllers.arm_mates,
+        )
         self.agent_session_repository = SqliteAgentSessionRepository(runtime_database)
         self.control_plane_repository = SqliteControlPlaneRepository(runtime_database)
         self.control_plane_repository.ensure_platform_release(self.loaded_code_revision)

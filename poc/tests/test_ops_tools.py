@@ -172,6 +172,20 @@ class ReleaseToolTests(unittest.TestCase):
             self.assertFalse((root / "ops").exists())
             self.assertTrue((root / "trial.json").is_file())
 
+    def test_launcher_follows_the_release_and_keeps_the_old_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, connector = Path(tmp) / "release", Path(tmp) / "connector"
+            (root / "poc" / "scripts").mkdir(parents=True)
+            connector.mkdir()
+            (root / "poc" / "scripts" / release.LAUNCHER).write_bytes(b"new launcher")
+            self.assertIsNone(release.install_launcher(root, "first", connector))
+            self.assertEqual(b"new launcher", (connector / release.LAUNCHER).read_bytes())
+            self.assertIsNone(release.install_launcher(root, "same", connector))  # unchanged: no backup
+            (root / "poc" / "scripts" / release.LAUNCHER).write_bytes(b"newer launcher")
+            backup = release.install_launcher(root, "second", connector)
+            self.assertEqual(b"new launcher", backup.read_bytes())
+            self.assertEqual(b"newer launcher", (connector / release.LAUNCHER).read_bytes())
+
     def test_release_name_and_log_parsing(self):
         name = release.release_name("0123456789abcdef" * 2 + "01234567", datetime(2026, 12, 18))
         self.assertEqual("20261218-0123456789ab", name)

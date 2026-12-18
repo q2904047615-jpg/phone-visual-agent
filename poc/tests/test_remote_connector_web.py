@@ -29,6 +29,7 @@ class RemoteConnectorWebTests(unittest.TestCase):
         patch.object(shared.runtime, "connector_store", self.store).start()
         patch.object(shared.runtime.device_controllers, "descriptors", return_value=[
             {"device_id": DEVICE, "connector_id": CID},
+            {"device_id": "device-local-02", "connector_id": CID},
             {"device_id": "other-device", "connector_id": "other-connector"},
         ]).start()
         self.client = TestClient(web_app.app)
@@ -82,6 +83,18 @@ class RemoteConnectorWebTests(unittest.TestCase):
         payload = result_payload(command_id=cid, connector_id=CID, device_id="other-device", ok=True)
         self.assertEqual(self.post(payload).status_code, 403)
         self.assertEqual(self.post({**payload, "device_id": DEVICE, "ok": "true"}).status_code, 422)
+
+    def test_one_poll_serves_every_phone_of_the_connector_oldest_first(self):
+        both = "/api/device-connector/v1/poll?device_id=" + DEVICE + "&device_id=device-local-02"
+        second_phone = self.store.enqueue(connector_id=CID, device_id="device-local-02", operation="device_status", args={})
+        first_phone = self.enqueue()
+        claimed = [self.client.get(both, headers=self.headers("GET", both)).json() for _ in range(2)]
+        self.assertEqual([second_phone, first_phone], [item["command_id"] for item in claimed])
+        self.assertEqual(["device-local-02", DEVICE], [item["device_id"] for item in claimed])
+        self.assertEqual(204, self.client.get(both, headers=self.headers("GET", both)).status_code)
+        # A phone of another connector cannot be smuggled into the list.
+        mixed = "/api/device-connector/v1/poll?device_id=" + DEVICE + "&device_id=other-device"
+        self.assertNotEqual(200, self.client.get(mixed, headers=self.headers("GET", mixed)).status_code)
 
     def test_query_tampering_is_rejected(self):
         headers = self.headers("GET", POLL + "&ignored=1")

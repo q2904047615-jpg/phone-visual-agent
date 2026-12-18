@@ -22,7 +22,7 @@ import time
 from io import BytesIO
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from PIL import Image
 from .robot_controller import RobotController
@@ -73,6 +73,38 @@ class ConnectorProtocolError(RuntimeError):
     def __init__(self, message: str, *, attempted: bool = True):
         super().__init__(message)
         self.attempted = attempted
+
+
+ARM_NOT_AT_PHONE = "arm_not_at_phone"
+POSITION_NOT_THIS_PHONE = "position_not_this_phone"
+
+
+def _position_or_none(value: Any) -> int | None:
+    return value if type(value) is int and 1 <= value <= 10 else None
+
+
+def arm_position_message(code: str, *, phone_position: Any, arm_position: Any = None,
+                         requested_position: Any = None) -> str:
+    """User-facing reason for a command the connector refused because of where the shared arm is."""
+    phone = _position_or_none(phone_position)
+    if code == POSITION_NOT_THIS_PHONE:
+        return (f"{_position_or_none(requested_position) or '该'}号机位不是这台手机的机位（{phone}号）；"
+                "请在网页上选那个机位的手机。")
+    arm = _position_or_none(arm_position)
+    where = f"{arm}号机位" if arm else "未确认的机位"
+    return f"机械臂现在在{where}，不在这台手机（{phone}号机位）上，操作已取消，手机没有被点。"
+
+
+class ArmPositionError(ConnectorProtocolError):
+    """The shared arm is not (or may not be put) at the command's phone; nothing was sent to it."""
+
+    def __init__(self, code: str, *, phone_position: int, arm_position: int | None = None,
+                 requested_position: int | None = None):
+        self.code = code
+        self.details = {"arm_position_error": code, "phone_machine_position": phone_position,
+                        "arm_machine_position": arm_position, "requested_machine_position": requested_position}
+        super().__init__(arm_position_message(code, phone_position=phone_position, arm_position=arm_position,
+                                              requested_position=requested_position), attempted=False)
 
 
 def _canonical(value: Any) -> bytes:
@@ -228,15 +260,23 @@ class ConnectorCommandStore:
             self._condition.notify_all()
         return command_id
 
-    def claim(self, *, connector_id: str, device_id: str) -> dict[str, Any] | None:
+    def claim(self, *, connector_id: str, device_id: str | None = None,
+              device_ids: Iterable[str] | None = None) -> dict[str, Any] | None:
+        """Hand out the oldest queued, unexpired command for one of these phones, at most once."""
+        devices = tuple(device_ids) if device_ids is not None else (device_id,)
+        if not devices or not all(isinstance(item, str) and item for item in devices):
+            raise ConnectorProtocolError("device_id 无效。")
         now = time.time()
+        marks = ",".join("?" * len(devices))
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT command_id,operation,args_json,expires_at,authority_json FROM connector_commands_v2 "
-                             "WHERE connector_id=? AND device_id=? AND status='queued' AND expires_at>? ORDER BY created_at LIMIT 1",
-                             (connector_id, device_id, now)).fetchone()
+            row = db.execute("SELECT command_id,operation,args_json,expires_at,authority_json,device_id FROM connector_commands_v2 "
+                             f"WHERE connector_id=? AND device_id IN ({marks}) AND status='queued' AND expires_at>? "
+                             "ORDER BY created_at LIMIT 1",
+                             (connector_id, *devices, now)).fetchone()
             if row is None:
                 return None
+            device_id = row[5]
             changed = db.execute("UPDATE connector_commands_v2 SET status='claimed',claimed_at=?,updated_at=? "
                                  "WHERE command_id=? AND status='queued'", (now, now, row[0])).rowcount
             if changed != 1:
@@ -408,8 +448,11 @@ class RemoteRobotController(RobotController):
         super().__init__(device_id=device_id, verified_actions=verified_actions, **controller_options)
         self.connector_id = connector_id
         self.store = store
+        # A phone with a configured seller position always lives there (several
+        # phones share one arm). Only an unconfigured device follows the last
+        # confirmed manual selection across a restart.
         selected = store.last_confirmed_machine_position(connector_id=connector_id, device_id=device_id)
-        if selected is not None:
+        if selected is not None and self.machine_position is None:
             self.machine_position = selected
         self._remote_frame: Image.Image | None = None
         self._remote_capture_id: str | None = None
@@ -439,7 +482,13 @@ class RemoteRobotController(RobotController):
         result = self.store.wait(command_id, timeout=3 if operation == "device_status" else timeout)
         if not result.get("ok"):
             value = result.get("value")
-            raise ConnectorProtocolError(str(result.get("error") or "连接器操作失败。"),
+            message = str(result.get("error") or "连接器操作失败。")
+            if isinstance(value, dict) and value.get("arm_position_error") in (ARM_NOT_AT_PHONE, POSITION_NOT_THIS_PHONE):
+                message = arm_position_message(value["arm_position_error"],
+                    phone_position=value.get("phone_machine_position"),
+                    arm_position=value.get("arm_machine_position"),
+                    requested_position=value.get("requested_machine_position"))
+            raise ConnectorProtocolError(message,
                 attempted=not (isinstance(value, dict) and value.get("attempted") is False))
         value = result.get("value")
         if operation in PHYSICAL_ACTIONS:

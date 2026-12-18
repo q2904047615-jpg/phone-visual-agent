@@ -25,10 +25,12 @@ terminal = ("succeeded", "blocked", "failed", "cancelled")
 with ro("runtime.sqlite3") as db:
     busy += [f"task {sid[:8]} {status}" for sid, status in db.execute(
         f"SELECT session_id, status FROM runtime_sessions WHERE status NOT IN ({','.join('?' * len(terminal))})", terminal)]
+# An open website tab keeps polling these; they never move the arm or touch the phone.
+read_only = ("device_status", "capture_preview", "tool_describe", "text_status")
 with ro("connector.sqlite3") as db:
     busy += [f"phone command {op} {status}" for op, status in db.execute(
-        "SELECT operation, status FROM connector_commands_v2 WHERE status IN ('queued','claimed') AND expires_at > ?",
-        (time.time(),))]
+        "SELECT operation, status FROM connector_commands_v2 WHERE status IN ('queued','claimed') AND expires_at > ? "
+        f"AND operation NOT IN ({','.join('?' * len(read_only))})", (time.time(), *read_only))]
 if busy:
     print("busy:", "; ".join(busy))
     sys.exit(1)

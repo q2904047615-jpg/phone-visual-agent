@@ -5,7 +5,10 @@ import tempfile
 import unittest
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+POC_ROOT = Path(__file__).resolve().parents[1]
+TESTS_ROOT = POC_ROOT / 'tests'
+sys.path.insert(0, str(POC_ROOT))
+sys.path.insert(0, str(TESTS_ROOT))
 
 
 def main():
@@ -18,7 +21,7 @@ def main():
         from web import shared
         robot_controller.WEB_OUTPUT_DIR = original_output
         try:
-            suite = unittest.defaultTestLoader.discover('.', pattern='test_*.py') if '--full' in sys.argv else unittest.TestSuite([
+            suite = unittest.defaultTestLoader.discover(str(TESTS_ROOT), pattern='test_*.py', top_level_dir=str(TESTS_ROOT)) if '--full' in sys.argv else unittest.TestSuite([
                 unittest.defaultTestLoader.loadTestsFromName('test_website_access_policy'),
                 unittest.defaultTestLoader.loadTestsFromName('test_device_assignments'),
                 unittest.defaultTestLoader.loadTestsFromName('test_organization_members'),

@@ -542,7 +542,7 @@ class UniversalAgentOrchestrator:
         """Validate and consume the effect grant without executing the action."""
         authority = session.effect_confirmation_authority
         reject_if(session.status != 'awaiting_effect_confirmation' or authority is None
-            or authority.consumed, UniversalAgentOrchestratorError('当前没有可用登录或付款确认。'))
+            or authority.consumed, UniversalAgentOrchestratorError('当前没有等待用户确认的动作。'))
         requested = self._normalize_effect_confirmation(confirmation)
         if requested != authority.scope():
             authority.consumed = True
@@ -553,7 +553,7 @@ class UniversalAgentOrchestrator:
         session.confirmed_effect_ids = tuple(authority.effect_ids)
         reject_if(session.confirmation_authority is None
             or session.confirmation_authority.action_digest != authority.intent_digest,
-            UniversalAgentOrchestratorError("登录/付款确认不属于当前动作。"))
+            UniversalAgentOrchestratorError("这次确认不属于当前动作。"))
         self._set_status(session, "awaiting_confirmation")
 
     def approve_effects_without_execution(self, session: UniversalAgentSessionState,

@@ -116,7 +116,7 @@ class ExecutionEvidenceTests(LoopHarness):
                 loop, session, adapter = self.start([
                     (scene(0), loop_decision('tap_semantic', meaning='send_message')),
                     (scene(1), loop_decision(outcome=outcome))], goal='发送一条消息', max_observations=4)
-                loop.run_autonomous_safe_loop(session)
+                self.assertEqual(['send_message'], self.run_saying_yes(loop, session))
                 self.assertEqual('budget_paused' if outcome == 'uncertain' else 'succeeded', session.status)
                 if outcome == 'uncertain':
                     self.assertEqual(4, session.execution_budget.observation_attempts)

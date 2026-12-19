@@ -116,6 +116,17 @@ class LoopHarness(unittest.TestCase):
         session = loop.start(session_id='session-1',raw_goal=goal,device_id='device-1',
             run_dir=Path(self.temp.name)/'run',**kwargs)
         return loop,session,adapter
+    def run_saying_yes(self, loop, session):
+        """Run the task; the user agrees whenever it stops to ask. Returns what it asked about."""
+        asked=[]
+        loop.run_autonomous_safe_loop(session)
+        while session.status=='awaiting_effect_confirmation':
+            scope=session.effect_confirmation_authority.scope()
+            asked+=scope['effect_ids']
+            loop.approve_effects(session,scope)
+            if session.status in ('awaiting_confirmation','needs_reobservation'):  # not when paused meanwhile
+                loop.run_autonomous_safe_loop(session)
+        return asked
 
 
 class WholeTaskLoopTests(LoopHarness):
@@ -134,15 +145,18 @@ class WholeTaskLoopTests(LoopHarness):
             (scene(1,text=text),decision('tap_semantic',meaning='send_message')),
             (scene(2,text=''),decision('home')),(scene(3,app='launcher'),decision())]
         loop,s,a=self.start(rows,goal='将指定内容发给目标联系人，然后返回桌面',exact_input_text=text)
-        loop.run_autonomous_safe_loop(s)
+        self.assertEqual(['send_message'],self.run_saying_yes(loop,s))
         self.assertEqual(s.status,'succeeded')
         self.assertEqual(a.calls[0].params['input_fragment'],text)
+        # The confirm dialog reads the typed text from here.
+        typed=s.snapshot()['history'][0]['qwen_decision']['next_action']
+        self.assertEqual(('input_verified_text',text),(typed['action'],typed['params']['text']))
         self.assertEqual(s.physical_actions,3)
     def test_uncertain_effect_stops_before_repeated_send(self):
         rows=[(scene(0),decision('tap_semantic',meaning='send_message')),
             (scene(1),decision('tap_semantic',meaning='send_message',outcome='uncertain'))]
         loop,s,a=self.start(rows,goal='发送一条消息')
-        loop.run_autonomous_safe_loop(s)
+        self.assertEqual(['send_message'],self.run_saying_yes(loop,s))
         self.assertEqual(s.status,'paused')
         self.assertIn('不确定',s.auto_pause_reason)
         self.assertEqual(len(a.calls),1)
@@ -151,7 +165,7 @@ class WholeTaskLoopTests(LoopHarness):
             (scene(1),decision('wait_for_change',outcome='uncertain')),
             (scene(2),decision(outcome='matched'))]
         loop,s,a=self.start(rows,goal='发送一条消息')
-        loop.run_autonomous_safe_loop(s)
+        self.assertEqual(['send_message'],self.run_saying_yes(loop,s))
         self.assertEqual(s.status,'succeeded')
         self.assertEqual(['tap_semantic','wait_for_change'],[x.action for x in a.calls])
         self.assertEqual(1,s.physical_actions)
@@ -161,7 +175,7 @@ class WholeTaskLoopTests(LoopHarness):
             (scene(1),decision('back',outcome='uncertain')),
             (scene(2),decision(outcome='matched'))]
         loop,s,a=self.start(rows,goal='发送一条消息')
-        loop.run_autonomous_safe_loop(s)
+        self.assertEqual(['send_message'],self.run_saying_yes(loop,s))
         self.assertEqual(s.status,'succeeded')
         self.assertEqual(['tap_semantic','back'],[x.action for x in a.calls])
         self.assertEqual(2,s.physical_actions)
@@ -188,6 +202,32 @@ class WholeTaskLoopTests(LoopHarness):
         loop.approve_effects(s,s.effect_confirmation_authority.scope())
         self.assertEqual(s.status,'succeeded')
         self.assertEqual(len(a.calls),1)
+
+    def test_publish_and_send_wait_for_the_user_every_time(self):
+        for effect in ('publish_content','send_message'):
+            with self.subTest(effect=effect):
+                loop,s,a=self.start([(scene(0),decision('home')),
+                    (scene(1),decision('tap_semantic',meaning=effect)),
+                    (scene(2),decision('back')),
+                    (scene(3),decision('tap_semantic',meaning=effect)),
+                    (scene(4),decision())],goal='发出两条内容')
+                loop.run_autonomous_safe_loop(s)
+                self.assertEqual('awaiting_effect_confirmation',s.status)
+                self.assertIn('等待用户确认',s.auto_pause_reason)
+                self.assertEqual(['home'],[x.action for x in a.calls])
+                # Running the task again does not count as a yes.
+                loop.run_autonomous_safe_loop(s)
+                self.assertEqual(['home'],[x.action for x in a.calls])
+                # One yes covers one tap: the second one asks again.
+                first=s.effect_confirmation_authority.scope()
+                loop.approve_effects(s,first)
+                loop.run_autonomous_safe_loop(s)
+                self.assertEqual('awaiting_effect_confirmation',s.status)
+                self.assertEqual(['home','tap_semantic','back'],[x.action for x in a.calls])
+                self.assertNotEqual(first,s.effect_confirmation_authority.scope())
+                loop.approve_effects(s,s.effect_confirmation_authority.scope())
+                self.assertEqual('succeeded',s.status)
+                self.assertEqual(4,s.physical_actions)
 
     def test_effect_approval_can_be_consumed_without_executing_action(self):
         loop,s,a=self.start([(scene(0),decision('tap_semantic',meaning='authentication')),

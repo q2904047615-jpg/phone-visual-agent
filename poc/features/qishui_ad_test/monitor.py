@@ -248,7 +248,7 @@ class QishuiAdTestMonitor:
         if status in {"failed", "blocked", "cancelled"}:
             return self._fail(record, str(session.get("failed_reason") or session.get("blocked_reason") or "会话报告失败或状态不确定。"))
         if status == "awaiting_effect_confirmation":
-            return self._fail(record, "出现效果确认请求；广告测试不会批准登录、付款或其他外部效果。")
+            return self._fail(record, "出现效果确认请求；广告测试不会批准发布、发送、登录、付款或其他外部效果。")
         if status == "succeeded":
             record.status = "awaiting_confirmation"
             record.phase = "reward_or_end_page"

@@ -389,7 +389,7 @@ def _execution_architecture_status(
             "supported_app_scope": "dynamic",
             "typed_effect_authority": {
                 "authority_protocol": "2026-09-02-typed-effect-kind-v1",
-                "effect_policy_protocol": "2026-09-02-auth-payment-only-v1",
+                "effect_policy_protocol": "2026-12-19-publish-send-auth-payment-v1",
                 "authority_scope": "qwen_current_action_effect_kind",
                 "retired_remote_risk_diagnostics_enabled": False,
                 "canonical_action_protocol": CANONICAL_ACTION_PROTOCOL,
@@ -520,7 +520,7 @@ def runtime_doctor(device_id: str) -> dict[str, Any]:
                     "scene": UI_SCENE_PROTOCOL_VERSION,
                     "action": CANONICAL_ACTION_PROTOCOL,
                     "controller": UNIVERSAL_CONTROLLER_PROTOCOL_VERSION,
-                    "risk": "2026-09-02-auth-payment-only-v1",
+                    "risk": "2026-12-19-publish-send-auth-payment-v1",
                 },
             )
     finally:

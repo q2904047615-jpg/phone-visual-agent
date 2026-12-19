@@ -377,7 +377,7 @@
     const currentExecutionClass = "whole_task";
     const gateEffectIds = [...authorityScope.effectIds];
     const currentEffectIntents = gateEffectIds.map(kind => ({
-      id: kind, kind, policyLevel: ["authentication", "financial_transaction"].includes(kind)
+      id: kind, kind, policyLevel: ["publish_content", "send_message", "authentication", "financial_transaction"].includes(kind)
         ? "confirmation_required" : "automatic", expectedResults: [],
     }));
     const effectIntents = currentEffectIntents;

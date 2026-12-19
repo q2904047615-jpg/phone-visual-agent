@@ -194,7 +194,7 @@ class RuntimeLifecycleTests(LoopHarness):
     def test_whole_task_finish_keeps_unmatched_last_action_as_evidence(self):
         loop,s,a=self.start([(scene(0),decision('tap_semantic',meaning='send_message')),
             (scene(1),decision(outcome='unmatched'))])
-        loop.run_autonomous_safe_loop(s)
+        self.assertEqual(['send_message'],self.run_saying_yes(loop,s))
         self.assertEqual('succeeded',s.status)
         self.assertEqual('unmatched', s.history[-1]['visual_outcome'])
         self.assertEqual(1,len(a.calls))

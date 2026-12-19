@@ -120,7 +120,7 @@ const statusNames = {
   paused: "已暂停，进度已保留",
   ready: "准备执行",
   awaiting_confirmation: "等待当前动作确认",
-  awaiting_effect_confirmation: "等待效果确认",
+  awaiting_effect_confirmation: "等你确认",
   needs_effect_verification: "等待只读效果结果复核",
   paused_after_action: "已完成一步",
   running: "执行中",
@@ -130,6 +130,30 @@ const statusNames = {
   failed: "失败",
   cancelled: "已停止",
 };
+
+// What the Agent stops to ask about, in the words shown on the page.
+const confirmationWords = {
+  publish_content: { what: "发布内容", verb: "发布" },
+  send_message: { what: "发送消息或评论", verb: "发送" },
+  authentication: { what: "登录账号", verb: "登录" },
+  financial_transaction: { what: "付款", verb: "付款" },
+};
+
+function confirmationAsk(view) {
+  if (view?.status !== "awaiting_effect_confirmation") return null;
+  return confirmationWords[view.effectPolicy.effectIds[0]] || { what: "执行这一步", verb: "执行" };
+}
+
+// Everything this task typed, so the user can read what is about to go out.
+function typedTexts(view) {
+  const texts = (view?.raw?.history || [])
+    .map(item => item?.qwen_decision?.next_action)
+    .filter(action => action?.action === "input_verified_text")
+    .map(action => String(action.params?.text || ""))
+    .filter(Boolean);
+  // A later entry that continues an earlier one already contains it.
+  return texts.filter((text, index) => !texts.slice(index + 1).some(later => later.startsWith(text)));
+}
 
 const decisionStatusNames = {
   action: "唯一下一动作",
@@ -642,6 +666,16 @@ function taskRunPresentation() {
         updatedAt: String(view.raw?.updated_at || view.raw?.created_at || ""),
       };
     }
+    const ask = confirmationAsk(view);
+    if (ask) {
+      return {
+        state: "running",
+        label: "等你确认",
+        detail: `Agent 下一步要${ask.what}，正在等你同意；点“查看并确认${ask.verb}”查看内容。`,
+        sessionId: view.sessionId,
+        updatedAt: String(view.raw?.updated_at || view.raw?.created_at || ""),
+      };
+    }
     if (view.status === "observing") {
       return {
         state: "running",
@@ -778,7 +812,7 @@ function renderStatus() {
   const actionPhase = view?.status === "awaiting_confirmation";
   const highAttention = Boolean(view?.effectPolicy.requiresConfirmation);
   document.querySelector("#safetyText").textContent = effectPhase
-    ? "等待效果确认"
+    ? "等你确认"
     : actionPhase
       ? "等待当前动作确认"
       : highAttention
@@ -865,7 +899,7 @@ function renderTrace() {
     blocked: "阻止",
     stopped: "停止",
     awaiting_confirmation: "等待动作确认",
-    awaiting_effect_confirmation: "等待效果确认",
+    awaiting_effect_confirmation: "等你确认",
     needs_effect_verification: "等待只读效果结果复核",
     observing: "观察中",
     unknown: "旧记录未提供",
@@ -1008,7 +1042,7 @@ function renderAction() {
     content.innerHTML = "<h3>上一步已完成并重新观察</h3><p>网页将依据新画面决定是否发起下一次单动作请求。</p>" + technicalDetails;
   } else {
     content.innerHTML = '<div class="next-action-title"><span>' + escapeHtml(publicTitle)
-      + "</span>" + (staleScope ? '<b class="risk-tag">旧确认已失效</b>' : effectPhase ? '<b class="risk-tag">需要效果确认</b>' : view.status === "awaiting_confirmation" ? '<b class="' + (highAttention ? "risk-tag" : "safe-tag") + '">需要当前动作确认</b>' : '<b class="safe-tag">受限单步</b>')
+      + "</span>" + (staleScope ? '<b class="risk-tag">旧确认已失效</b>' : effectPhase ? '<b class="risk-tag">等你确认</b>' : view.status === "awaiting_confirmation" ? '<b class="' + (highAttention ? "risk-tag" : "safe-tag") + '">需要当前动作确认</b>' : '<b class="safe-tag">受限单步</b>')
       + "</div><h3>" + escapeHtml(waitingForChange ? publicTitle : (view.currentStep?.label || publicTitle))
       + "</h3><p>" + escapeHtml(publicReason) + "</p>" + technicalDetails;
   }
@@ -1029,7 +1063,7 @@ function renderAction() {
       <button id="cancelSupervisedAgent" class="text-button" ${state.busy ? "disabled" : ""}>取消会话</button>`;
   } else if (view.effectPolicy.requiresConfirmation || view.status === "awaiting_confirmation") {
     controls.innerHTML = `
-      <button id="reviewAction" class="${effectPhase || highAttention ? "risk-button" : "primary-button"}" ${disabled}>${effectPhase ? "查看效果并确认" : "确认当前动作"}</button>
+      <button id="reviewAction" class="${effectPhase || highAttention ? "risk-button" : "primary-button"}" ${disabled}>${effectPhase ? `查看并确认${(confirmationAsk(view) || { verb: "" }).verb}` : "确认当前动作"}</button>
       <button id="nextSupervisedAgent" class="secondary-button" ${disabled}>放弃旧确认并重新观察</button>
       <button id="cancelSupervisedAgent" class="text-button" ${state.busy ? "disabled" : ""}>取消会话</button>`;
   } else {
@@ -1289,8 +1323,12 @@ function renderCapabilityAcceptance() {
   document.querySelector("#resetCapabilityTrial")?.addEventListener("click", resetCapabilityTrial);
 }
 
+const pageTitle = document.title;
+
 function render() {
   const view = sessionView();
+  const waitingAsk = confirmationAsk(view);
+  document.title = waitingAsk ? `【等你确认${waitingAsk.verb}】${pageTitle}` : pageTitle;
   if (view?.isTerminal) state.paused = false;
   const deviceSelect = document.querySelector("#deviceId");
   const registeredDevices = Array.isArray(state.device?.devices) ? state.device.devices : [];
@@ -2251,7 +2289,10 @@ async function sendUnifiedAgentMessage(text) {
     state.supervisedSession = result.session;
     state.sessionDeviceId = state.deviceId;
     state.taskAttemptStatus = null;
-    toast("Qwen 已读取当前手机画面并返回回复；是否操作由它在同一响应中决定。");
+    const ask = confirmationAsk(sessionView());
+    toast(ask
+      ? `Agent 停下来等你确认：要${ask.what}。`
+      : "Qwen 已读取当前手机画面并返回回复；是否操作由它在同一响应中决定。");
     render();
     return true;
   } catch (error) {
@@ -2344,6 +2385,9 @@ function openCapabilityDialog() {
   document.querySelector("#riskGoal").textContent = view.text || session?.objective || "—";
   document.querySelector("#riskAction").textContent = `${semanticActionNames[view.action] || view.action} · trial=${view.trialId}`;
   document.querySelector("#riskReason").textContent = session?.visualAction?.reason || "依据当前真实画面提出唯一候选动作。";
+  document.querySelector("#riskTypedRow").hidden = true;
+  document.querySelector("#riskExpectedRow").hidden = false;
+  document.querySelector("#confirmRiskAction").textContent = "确认当前一步";
   document.querySelector("#riskExpected").textContent = effectPhase
     ? "生成一个与候选动作完全一致的视觉动作，不触发机械臂"
     : Protocol.displayValue(session?.visualAction?.expectedChange);
@@ -2514,34 +2558,35 @@ function openRiskDialog() {
     state.pendingConfirmationGrant = null;
     return toast(error.message, true);
   }
-  document.querySelector("#riskTitle").textContent = effectPhase
-    ? "确认当前登录或付款范围"
-    : (highAttention ? "确认登录或付款动作" : "确认当前单步动作");
+  const ask = confirmationAsk(view);
+  document.querySelector("#riskTitle").textContent = ask ? `${ask.verb}前请你确认` : "确认当前单步动作";
   const level = document.querySelector("#riskLevel");
   level.className = `risk-level ${highAttention ? "high" : "guarded"}`;
-  level.textContent = highAttention ? "需要确认 · 仅限登录或付款" : "受控动作 · 仅授权当前一步";
+  level.textContent = ask ? `Agent 下一步要${ask.what}，你同意后才会点` : "受控动作 · 仅授权当前一步";
   document.querySelector("#riskGoal").textContent = view.objective;
   document.querySelector("#riskAction").textContent = view.visualAction.actionType
     ? `${actionLabel(view.visualAction)} · ${view.visualAction.semanticTarget}`
     : `${view.currentStep.label} · 等待 Qwen 唯一动作`;
   document.querySelector("#riskReason").textContent = view.effectPolicy.currentActions.map(item => `${item.id} [${item.policyLevel}]：${item.kind}；${item.expectedResults.join("、")}`).join("\n") || view.visualAction.reason;
-  const preview = view.effectPolicy.intentPreview;
-  if (preview && preview.action) {
-    document.querySelector("#riskReason").textContent = [
-      "当前待确认动作：" + preview.action,
-      "效果：" + view.effectPolicy.effectIds.join("、"),
-      "目标：" + Protocol.displayValue(preview.params?.label || preview.params?.target),
-      "依据：" + view.visualAction.reason,
-    ].join("\n");
+  if (ask) {
+    const label = String(view.effectPolicy.intentPreview?.params?.label || "");
+    document.querySelector("#riskAction").textContent = label ? `${ask.what} · ${label}` : ask.what;
+    document.querySelector("#riskReason").textContent = view.visualAction.reason;
   }
+  const typed = ask ? typedTexts(view) : [];
+  document.querySelector("#riskTypedRow").hidden = !typed.length;
+  document.querySelector("#riskTyped").textContent = typed.join("\n\n");
+  document.querySelector("#riskExpectedRow").hidden = Boolean(ask);
   document.querySelector("#riskExpected").textContent = Protocol.displayValue(view.visualAction.expectedChange);
   document.querySelector("#riskDevice").textContent = lockedSessionDeviceId();
-  document.querySelector("#riskWarning").textContent = effectPhase
-    ? "后端效果 scope 与当前权威任务及 当前选中动作摘要一致；确认后只执行该观察绑定的一次动作。"
+  document.querySelector("#riskWarning").textContent = ask
+    ? `请先对照手机画面核对内容。同意后只点这一下，然后自动做完后面的步骤；再要发布或发送时会再问你。不对就点“取消”，在对话框里告诉 Agent 怎么改。`
     : highAttention
     ? "后端动作 scope 与当前权威任务、观察和动作字段一致；本次只授权当前一个动作，任何字段变化都必须重新确认。"
     : "后端动作 scope 与当前权威任务、观察和动作字段一致；本次只授权一个动作，执行后必须重新观察。";
-  document.querySelector("#confirmRiskAction").className = highAttention ? "danger-confirm" : "primary-button";
+  const confirmButton = document.querySelector("#confirmRiskAction");
+  confirmButton.className = highAttention ? "danger-confirm" : "primary-button";
+  confirmButton.textContent = ask ? `确认${ask.verb}` : "确认当前一步";
   document.querySelector("#riskDialog").showModal();
 }
 
@@ -2551,26 +2596,57 @@ function capabilityView() {
     : null;
 }
 
+// A yes covers one tap. The steps after it need no yes, so the task goes on by
+// itself until it ends or has to ask again. Pause and stop still win.
+async function continueAfterApproval() {
+  const ready = () => ["awaiting_confirmation", "needs_reobservation"].includes(String(state.supervisedSession?.status))
+    && !state.paused && !state.stopRequested && !state.supervisedSession.pause_requested;
+  if (!ready()) return;
+  const path = `/api/agent/generic-supervised/${encodeURIComponent(state.supervisedSession.session_id)}`;
+  let outcome = null;
+  const run = api(`${path}/auto`, {
+    method: "POST", body: JSON.stringify(Protocol.buildRequestPayload(lockedSessionDeviceId())),
+  }).then(response => { outcome = response; }, error => { outcome = { error }; });
+  let failedReads = 0;
+  while (true) {
+    const wait = new Promise(resolve => setTimeout(resolve, LIVE_SESSION_POLL_MS));
+    await (outcome ? wait : Promise.race([run, wait]));
+    if (outcome?.session) { state.supervisedSession = outcome.session; return; }
+    // The web server gives up on a long request while the task itself goes on.
+    if (outcome && ![502, 503, 504].includes(outcome.error?.status)) throw outcome.error;
+    const live = await api(path).catch(() => null);
+    failedReads = live?.session ? 0 : failedReads + 1;
+    if (live?.session) {
+      state.supervisedSession = live.session;
+      render();
+      if (outcome && !live.session.automatic_loop_enabled) return;
+    } else if (outcome && failedReads >= 20) throw outcome.error;
+  }
+}
+
 async function advanceSupervisedAgent(grant) {
   const view = sessionView();
   if (!view || state.paused || state.busy) return;
   try {
     const payload = Protocol.consumeConfirmationGrant(grant, view, lockedSessionDeviceId());
     const effectPhase = grant?.phase === "effect";
-    const response = await withVisionProgress(
-      effectPhase ? "确认效果并生成唯一动作" : "执行当前一步并重新观察",
-      () => api(`/api/agent/generic-supervised/${view.sessionId}/${effectPhase ? "approve-effect" : "confirm"}`, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      })
+    const ask = confirmationAsk(view);
+    await withVisionProgress(
+      effectPhase ? `正在${ask.verb}并核对结果` : "执行当前一步并重新观察",
+      async () => {
+        const response = await api(`/api/agent/generic-supervised/${view.sessionId}/${effectPhase ? "approve-effect" : "confirm"}`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        state.supervisedSession = response.session;
+        if (effectPhase) await continueAfterApproval();
+      }
     );
-    state.supervisedSession = response.session;
     await finalizeStopIfRequested();
-    toast(effectPhase
-      ? (Number(response.physical_actions || 0)
-        ? "效果策略已确认，唯一外部影响动作已执行并重新观察。"
-        : "效果策略已确认，但当前画面没有形成可安全执行的唯一动作。")
-      : "当前一步已处理，并已重新观察画面。");
+    const next = confirmationAsk(sessionView());
+    toast(next
+      ? `Agent 又停下来等你确认：要${next.what}。`
+      : effectPhase ? "已按你的确认执行。" : "当前一步已处理，并已重新观察画面。");
     render();
   } catch (error) {
     if (restoreSupervisedSessionFromError(error)) render();

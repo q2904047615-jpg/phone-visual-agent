@@ -37,12 +37,12 @@
 
 ## 预算、风险和故障
 
-整任务预算累计动作和观察，用尽保留进度暂停，继续先取新图。手动暂停也保留会话及设备归属，清除旧动作和登录/付款授权；执行中暂停在本次动作及新图结果记账后停下，不等待整个循环。paused 与 budget_paused 均列入活动会话；取消或真实终态才释放设备。不设置任务正文、字段数量和模型元素数量的人为容量阈值；实际资源失败如实记录。
+整任务预算累计动作和观察，用尽保留进度暂停，继续先取新图。手动暂停也保留会话及设备归属，清除旧动作和发布/发送/登录/付款授权；执行中暂停在本次动作及新图结果记账后停下，不等待整个循环。paused 与 budget_paused 均列入活动会话；取消或真实终态才释放设备。不设置任务正文、字段数量和模型元素数量的人为容量阈值；实际资源失败如实记录。
 
-仅 authentication、financial_transaction 需要产品风险确认。设备离线、图像不可用、scope 过期、目标无法唯一确定或真实机械不可达属于技术故障。confidence、旧元素编号、scene 重复输入内容不形成第二否决权。真实截图质量检查和防重复效果保持，本批不改阈值。
+仅 publish_content、send_message、authentication、financial_transaction 需要产品风险确认。设备离线、图像不可用、scope 过期、目标无法唯一确定或真实机械不可达属于技术故障。confidence、旧元素编号、scene 重复输入内容不形成第二否决权。真实截图质量检查和防重复效果保持，本批不改阈值。
 
 当前源码依据与限制必要性见 [架构](poc/GENERIC_VISUAL_AGENT_ARCHITECTURE.md)、[审查](docs/history/运行限制必要性审查.md)。历史协议说明的完整快照见 [历史索引](历史文档索引.md)，不能恢复为运行规则。
 
 ## 确认与接口
 
-HTTP 路径、方法及官方客户端入口保留。会话公开 task_context_protocol/task_id/revision/raw_goal/history，不再公开 task_graph。动作与登录/付款确认 scope 使用 step_id，不接受旧 subgoal_id。风险来自当前选中动作的正式效果语义，预览展示当前动作和摘要，不使用预先计划的 EffectIntent。新旧协议不同时运行，旧会话只能只读追溯。
+HTTP 路径、方法及官方客户端入口保留。会话公开 task_context_protocol/task_id/revision/raw_goal/history，不再公开 task_graph。动作与发布/发送/登录/付款确认 scope 使用 step_id，不接受旧 subgoal_id。风险来自当前选中动作的正式效果语义，预览展示当前动作和摘要，不使用预先计划的 EffectIntent。新旧协议不同时运行，旧会话只能只读追溯。

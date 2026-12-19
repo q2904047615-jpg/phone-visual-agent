@@ -99,7 +99,7 @@ class RuntimeContractIntegrationTests(LoopHarness):
                     loop.pause(session)
                     return original(**kwargs)
                 adapter.execute = request_pause
-                loop.run_autonomous_safe_loop(session)
+                self.run_saying_yes(loop, session)
                 self.assertEqual(expected, session.status)
                 self.assertEqual(1, session.physical_actions)
                 if expected == 'succeeded':

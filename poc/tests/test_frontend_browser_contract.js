@@ -777,9 +777,9 @@ test("browser requests versioned task-status assets instead of stale cached URLs
   const server = createServer();
   const { browser } = await launchFixturePage(server);
   try {
-    assert.ok(requests.assets.includes("/assets/app.js?v=20261109-device-poll-v1"));
-    assert.ok(requests.assets.includes("/assets/protocol_adapter.js?v=20260927-main-chain-cleanup-v1"));
-    assert.ok(requests.assets.includes("/assets/styles.css?v=20260927-main-chain-cleanup-v1"));
+    assert.ok(requests.assets.includes("/assets/app.js?v=20261219-confirm-publish-v1"));
+    assert.ok(requests.assets.includes("/assets/protocol_adapter.js?v=20261219-confirm-publish-v1"));
+    assert.ok(requests.assets.includes("/assets/styles.css?v=20261219-confirm-publish-v1"));
     assert.equal(requests.assets.includes("/assets/app.js"), false);
     assert.equal(requests.assets.includes("/assets/styles.css"), false);
   } finally {
@@ -1146,6 +1146,99 @@ test("top stop cancels the active lucky-bag monitor", { timeout: 30000 }, async 
   }
 });
 
+// A task that typed a note and now stands in front of the publish button.
+function publishSession() {
+  const session = externalSession();
+  const typed = text => ({ step_number: 1, qwen_decision: { next_action: {
+    action: "input_verified_text", params: { text } } } });
+  session.effect_confirmation_scope.effect_ids = ["publish_content"];
+  session.effect_confirmation_preview.params = { tap_point: [0.6, 0.9], effect_kind: "publish_content" };
+  session.qwen_decision.reason = "内容已填好，点击底部红色的发布笔记按钮";
+  session.qwen_decision.next_action.params = { tap_point: [0.6, 0.9], effect_kind: "publish_content" };
+  session.history = [typed("测试标题"), typed("正文第一行"), typed("正文第一行\n第二行")];
+  return session;
+}
+
+async function openPublishQuestion(page, control) {
+  const base = `/api/agent/generic-supervised/${control.session.session_id}`;
+  const called = { approve: [], auto: 0 };
+  await page.route("**/api/agent/generic-supervised/start-async/*", route => route.fulfill({
+    json: { task_id: "publish", status: "completed", result: { session: control.session } } }));
+  await page.route(url => url.pathname === base, route => route.fulfill({ json: { session: control.session } }));
+  await page.route(url => url.pathname === `${base}/approve-effect`, async route => {
+    called.approve.push(route.request().postDataJSON());
+    control.session = control.afterApproval;
+    await route.fulfill({ json: { physical_actions: 1, session: control.session } });
+  });
+  await page.route(url => url.pathname === `${base}/auto`, async route => {
+    called.auto += 1;
+    await control.onAuto(route);
+  });
+  await page.locator("#agentText").fill("发一篇小红书笔记");
+  await page.locator("#startSupervisedAgent").click();
+  await page.locator("#sessionBadge").getByText("等你确认").waitFor();
+  return called;
+}
+
+test("publishing waits for a yes, shows the typed text, then the task carries on by itself", { timeout: 40000 }, async () => {
+  const server = createServer();
+  const { browser, page } = await launchFixturePage(server);
+  const running = { ...afterActionSession(), session_id: "session-browser-external", automatic_loop_enabled: true };
+  const control = { session: publishSession(), afterApproval: { ...running, automatic_loop_enabled: false } };
+  control.onAuto = async route => {
+    // The web server gives up on the long request; the task goes on and finishes.
+    control.session = running;
+    setTimeout(() => { control.session = { ...running, status: "succeeded", automatic_loop_enabled: false }; }, 3500);
+    await route.fulfill({ status: 504, contentType: "text/html", body: "Gateway Time-out" });
+  };
+  try {
+    const called = await openPublishQuestion(page, control);
+    assert.match(await page.title(), /^【等你确认发布】/);
+    assert.equal(await page.locator("#taskRunStatusLabel").innerText(), "等你确认");
+    assert.equal(await page.locator("#reviewAction").innerText(), "查看并确认发布");
+    await page.locator("#reviewAction").click();
+    assert.equal(await page.locator("#riskTitle").innerText(), "发布前请你确认");
+    assert.equal(await page.locator("#riskTyped").innerText(), "测试标题\n\n正文第一行\n第二行");
+    assert.equal(await page.locator("#riskExpectedRow").isHidden(), true);
+    assert.equal(await page.locator("#confirmRiskAction").innerText(), "确认发布");
+    await page.locator("#riskDialog button[value=cancel]").click();
+    assert.equal(called.approve.length, 0);
+    assert.equal(await page.locator("#reviewAction").count(), 1);
+
+    await page.locator("#reviewAction").click();
+    await page.locator("#confirmRiskAction").click();
+    await page.locator("#sessionBadge").getByText("目标完成").waitFor({ timeout: 15000 });
+    assert.equal(called.approve.length, 1);
+    assert.deepEqual(called.approve[0].confirmation.effect_ids, ["publish_content"]);
+    assert.equal(called.auto, 1);
+    assert.doesNotMatch(await page.title(), /等你确认/);
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test("a task paused during the approved step does not carry on", { timeout: 30000 }, async () => {
+  const server = createServer();
+  const { browser, page } = await launchFixturePage(server);
+  const control = { session: publishSession(), onAuto: route => route.fulfill({ json: {} }),
+    afterApproval: { ...afterActionSession(), session_id: "session-browser-external", status: "paused", pause_requested: true } };
+  try {
+    const called = await openPublishQuestion(page, control);
+    await page.locator("#reviewAction").click();
+    await page.locator("#confirmRiskAction").click();
+    await page.locator("#sessionBadge").getByText("已暂停，进度已保留").waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(called.approve.length, 1);
+    assert.equal(called.auto, 0);
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test("current action approval executes exactly one bound login or payment action", { timeout: 30000 }, async () => {
   Object.values(requests).forEach(items => { items.length = 0; });
   const server = createServer();
@@ -1154,10 +1247,10 @@ test("current action approval executes exactly one bound login or payment action
   try {
     await page.locator("#agentText").fill("需要本地确认的付款演示任务");
     await page.locator("#startSupervisedAgent").click();
-    await page.locator("#sessionBadge").getByText("等待效果确认").waitFor();
+    await page.locator("#sessionBadge").getByText("等你确认").waitFor();
     assert.equal(await page.locator("#autoSupervisedAgent").count(), 0);
     assert.equal(await page.locator("#reviewAction").count(), 1);
-    assert.equal(await page.locator("#reviewAction").innerText(), "查看效果并确认");
+    assert.equal(await page.locator("#reviewAction").innerText(), "查看并确认付款");
     assert.equal(requests.auto.length, 0);
     const goalText = await page.locator("#goalSummary").textContent();
     assert.match(goalText, /确认门 · awaiting_effect_confirmation/);
@@ -1166,13 +1259,13 @@ test("current action approval executes exactly one bound login or payment action
     assert.match(goalText, /确认作用域 · active · 后端 scope 与当前权威任务、观察和动作字段一致/);
     assert.match(await page.locator("#actionContent").textContent(), /点击语义控件/);
     await page.locator("#reviewAction").click();
-    assert.equal(await page.locator("#riskTitle").innerText(), "确认当前登录或付款范围");
-    assert.equal(await page.locator("#riskLevel").innerText(), "需要确认 · 仅限登录或付款");
-    assert.match(await page.locator("#riskWarning").innerText(), /当前选中动作摘要一致/);
-    assert.match(await page.locator("#riskReason").innerText(), /financial_transaction/);
+    assert.equal(await page.locator("#riskTitle").innerText(), "付款前请你确认");
+    assert.equal(await page.locator("#riskLevel").innerText(), "Agent 下一步要付款，你同意后才会点");
+    assert.match(await page.locator("#riskAction").innerText(), /付款 · 确认支付20元/);
+    assert.equal(await page.locator("#riskTypedRow").isHidden(), true);
     assert.match(await page.locator("#riskReason").innerText(), /演示商户/);
     assert.match(await page.locator("#riskReason").innerText(), /20元/);
-    assert.match(await page.locator("#riskWarning").innerText(), /只执行该观察绑定的一次动作/);
+    assert.match(await page.locator("#riskWarning").innerText(), /同意后只点这一下/);
     const approvalResponse = page.waitForResponse(
       response => response.url().endsWith("/approve-effect"),
       { timeout: 5000 },
@@ -1212,7 +1305,7 @@ test("browser never offers one-confirmation multi-action execution", { timeout: 
     await page.locator("#reviewAction").click();
     await page.locator("#riskDialog").waitFor({ state: "visible" });
     assert.equal(await page.locator("#confirmSafeLoop").count(), 0);
-    assert.match(await page.locator("#riskWarning").innerText(), /观察绑定的一次动作/);
+    assert.match(await page.locator("#riskWarning").innerText(), /同意后只点这一下/);
     await page.keyboard.press("Escape");
     assert.equal(requests.auto.length, 0);
     assert.equal(requests.confirm.length, 0);

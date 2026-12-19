@@ -2,8 +2,8 @@
 
 The policy engine does not invent product restrictions.  It projects the
 approved risk contract onto one Planner-issued intent: ordinary phone actions
-may proceed automatically, while authentication and financial transactions
-require the existing user confirmation path.
+may proceed automatically, while publishing, sending, authentication and
+financial transactions wait for the user's confirmation.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from agent.domain.qwen_task_context import CONFIRMATION_EFFECT_KINDS, action_effect_kind
+from agent.domain.qwen_task_context import CONFIRMATION_EFFECT_KINDS, CONFIRMATION_EFFECT_LABELS, action_effect_kind
 from agent.domain.tool_intent import ToolIntent
 from agent.domain.validation import dataclass_wire, reject_if
 
@@ -68,7 +68,7 @@ class PlatformPolicy:
         if effect in CONFIRMATION_EFFECT_KINDS:
             return PolicyDecision(
                 status="requires_user_confirmation", action_kind=action.action,
-                effect_ids=effect_ids, reason="当前动作属于已批准的登录或付款确认范围。",
+                effect_ids=effect_ids, reason=f"下一步会{CONFIRMATION_EFFECT_LABELS[effect]}，需要用户先确认。",
             )
         return PolicyDecision(
             status="auto_execute", action_kind=action.action, effect_ids=effect_ids,

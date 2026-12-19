@@ -45,6 +45,36 @@ class _FakeCursorUser32:
         return {76: 0, 77: 0, 78: 2560, 79: 1600}[metric]
 
 
+class _FakeDesktopUser32:
+    """A desktop with two open windows, neither of them the seller controller."""
+    titles = {1: "我的私人文档 - 记事本", 2: "聊天 - 某某"}
+
+    def EnumWindows(self, callback, _param):
+        for hwnd in self.titles:
+            callback(hwnd, 0)
+
+    def IsWindowVisible(self, _hwnd):
+        return True
+
+    def GetWindowTextLengthW(self, hwnd):
+        return len(self.titles[hwnd])
+
+    def GetWindowTextW(self, hwnd, buffer, _size):
+        buffer.value = self.titles[hwnd]
+
+
+class MissingWindowMessageTests(unittest.TestCase):
+    def test_message_never_names_the_open_windows(self):
+        with (patch.object(seller, "_require_windows"), patch.object(seller, "user32", _FakeDesktopUser32(), create=True),
+                patch.object(seller, "EnumWindowsProc", lambda callback: callback),
+                self.assertRaises(RuntimeError) as caught):
+            seller.find_window("卖家控制端")
+        message = str(caught.exception)
+        self.assertIn("可见窗口数=2", message)
+        for title in _FakeDesktopUser32.titles.values():
+            self.assertNotIn(title, message)
+
+
 class SellerDpiScalingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

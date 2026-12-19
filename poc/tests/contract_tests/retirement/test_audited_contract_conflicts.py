@@ -19,7 +19,7 @@ class AuditedContractConflictTests(LoopHarness):
                     (scene(3,text='aaazjie？你好'),decision('tap_semantic',meaning='send_message')),
                     (scene(4,text=''),decision('home')),(scene(5,app='launcher'),decision())]
                 loop,s,a=self.start(rows)
-                loop.run_autonomous_safe_loop(s)
+                self.assertEqual(['send_message'],self.run_saying_yes(loop,s))
                 self.assertEqual('succeeded',s.status)
                 self.assertEqual(1,sum(x.action=='input_verified_text' for x in a.calls))
                 self.assertEqual(1,sum(x.params.get('effect_kind')=='send_message' for x in a.calls))

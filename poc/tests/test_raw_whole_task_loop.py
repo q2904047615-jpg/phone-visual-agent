@@ -76,7 +76,7 @@ class RawWholeTaskLoopTests(LoopHarness):
                     (frame(5,''),decision('home')),(scene(6,app='launcher'),decision())])
                 adapter=RawAdapter(rows)
                 loop,s,a=self.start([],adapter=adapter,goal='打开目标编辑页，输入并发送指定文字，然后回到主屏幕')
-                loop.run_autonomous_safe_loop(s)
+                self.assertEqual(['send_message'],self.run_saying_yes(loop,s))
                 self.assertEqual('succeeded',s.status)
                 self.assertEqual(len(a.calls)+1,a.model_calls)
                 self.assertEqual(list(range(a.model_calls)),[len(x['history']) for x in a.contexts])

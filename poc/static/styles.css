@@ -409,6 +409,8 @@ dialog h2 { margin-bottom: 11px; font-size: 21px; }
 .risk-level.guarded { color: var(--accent); border: 1px solid rgba(126, 230, 196, .18); background: rgba(126, 230, 196, .06); }
 .risk-details { margin: 0; display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--line); }
 .risk-details div { display: grid; grid-template-columns: 90px 1fr; gap: 12px; padding: 10px 12px; background: #131a2b; }
+.risk-details div[hidden] { display: none; }
+.risk-details .risk-typed { max-height: 220px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .risk-details dt { color: var(--muted); font-size: 9px; }
 .risk-details dd { margin: 0; color: #dce4f7; font-size: 10px; line-height: 1.55; }
 .warning-box { margin-top: 15px; padding: 11px 12px; border: 1px solid rgba(255, 202, 104, .2); border-radius: 11px; color: #f7d998; background: rgba(255, 202, 104, .06); font-size: 10px; line-height: 1.6; }

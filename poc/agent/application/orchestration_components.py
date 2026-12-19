@@ -232,7 +232,7 @@ class AutonomousExecutionCoordinator:
                     if session.status in host.device_registry.TERMINAL_STATUSES:
                         break
                     if session.status == 'awaiting_effect_confirmation':
-                        session.auto_pause_reason = '登录或付款目标等待用户确认。'
+                        session.auto_pause_reason = '下一步会发布、发送、登录或付款，等待用户确认。'
                         break
                     if session.status == 'paused':
                         # Preserve the reason that caused the recoverable pause;

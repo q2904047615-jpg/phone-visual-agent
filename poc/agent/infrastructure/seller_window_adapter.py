@@ -163,10 +163,11 @@ class MONITORINFO(ctypes.Structure):
 def find_window(title_fragment: str) -> tuple[int, str]:
     _require_windows()
     matches: list[tuple[int, str]] = []
-    visible_titles: list[str] = []
+    visible_count = 0
 
     @EnumWindowsProc
     def callback(hwnd: int, _lparam: int) -> bool:
+        nonlocal visible_count
         if not user32.IsWindowVisible(hwnd):
             return True
         length = user32.GetWindowTextLengthW(hwnd)
@@ -175,7 +176,7 @@ def find_window(title_fragment: str) -> tuple[int, str]:
         buffer = ctypes.create_unicode_buffer(length + 1)
         user32.GetWindowTextW(hwnd, buffer, length + 1)
         title = buffer.value
-        visible_titles.append(title)
+        visible_count += 1
         # The controller's message boxes carry the same title but are owned windows; when main.exe
         # hangs, Windows shows a same-titled "Ghost" stand-in that belongs to dwm.exe.
         if (title_fragment.lower() in title.lower() and not user32.GetWindow(hwnd, GW_OWNER)
@@ -185,10 +186,10 @@ def find_window(title_fragment: str) -> tuple[int, str]:
 
     user32.EnumWindows(callback, 0)
     if not matches:
-        sample = "、".join(visible_titles[:5]) or "无"
+        # This text reaches the website, so it must not name the windows open on this PC.
         raise RuntimeError(
             f'没有找到标题包含“{title_fragment}”的可见窗口；'
-            f'当前服务桌面可见窗口数={len(visible_titles)}，标题样本={sample}。'
+            f'当前服务桌面可见窗口数={visible_count}。'
             "请在运行服务的同一交互式桌面保持 main.exe 窗口可见。"
         )
     # Any message to a hung window blocks until it recovers, so stop before sending one.

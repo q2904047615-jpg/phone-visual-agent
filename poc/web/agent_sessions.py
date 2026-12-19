@@ -651,7 +651,7 @@ def run_generic_supervised_safe_loop(
     request: Request,
     x_control_token: str | None = Header(default=None, alias="X-Control-Token"),
 ) -> dict[str, Any]:
-    """Continue the task within cumulative limits; only login/payment require confirmation."""
+    """Continue the task within cumulative limits; publishing, sending, login and payment stop for the user."""
 
     common.verify_local_request(request, x_control_token)
     session = _require_generic_supervised_session(session_id)

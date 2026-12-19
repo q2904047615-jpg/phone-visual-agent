@@ -355,7 +355,7 @@ class LuckyBagMonitor:
                 if status == "paused" and record.status == "paused":
                     return
                 if status == "awaiting_effect_confirmation":
-                    self._set(record, "waiting_confirmation", "当前会话涉及登录或付款，需要用户确认后才能继续。")
+                    self._set(record, "waiting_confirmation", "下一步会发布、发送、登录或付款，需要用户确认后才能继续。")
                     return
                 budget = current.get("execution_budget") if isinstance(current.get("execution_budget"), Mapping) else {}
                 actions = int(current.get("physical_actions") or 0)
@@ -386,7 +386,7 @@ class LuckyBagMonitor:
                     self._set(record, "paused", "用户已暂停福袋监控。")
                     return
                 if updated_status == "awaiting_effect_confirmation":
-                    self._set(record, "waiting_confirmation", "当前会话涉及登录或付款，需要用户确认后才能继续。")
+                    self._set(record, "waiting_confirmation", "下一步会发布、发送、登录或付款，需要用户确认后才能继续。")
                     return
                 self._set(record, "running", str(updated.get("detail") or "已续接下一段累计预算。"))
         except Exception as exc:

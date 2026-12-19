@@ -15,7 +15,10 @@ SUPPORTED_TASK_CONTEXT_PROTOCOL = "2026-09-06-single-visual-task-v1"
 EFFECT_KINDS = frozenset({"send_message", "publish_content", "relationship_change", "membership_change",
     "data_mutation", "authentication", "financial_transaction", "sensitive_permission_change",
     "irreversible_account_deletion", "irreversible_data_deletion"})
-CONFIRMATION_EFFECT_KINDS = frozenset({"authentication", "financial_transaction"})
+# What the user is asked about before it happens, and the words used to ask.
+CONFIRMATION_EFFECT_LABELS = {"publish_content": "发布内容", "send_message": "发送消息或评论",
+    "authentication": "登录", "financial_transaction": "付款"}
+CONFIRMATION_EFFECT_KINDS = frozenset(CONFIRMATION_EFFECT_LABELS)
 
 @dataclass(frozen=True)
 class QwenTaskContext:
@@ -51,7 +54,10 @@ def action_effect_kind(action: Any) -> str:
     if action is None:
         return ""
     if action.action in {"input_verified_text", "clear_verified_text", "press_enter"}:
-        return "data_mutation"
+        # Typing only fills a box. Enter can also submit it, so a declared effect
+        # the user must confirm is kept there instead of being flattened.
+        declared = str(action.params.get("effect_kind") or "")
+        return declared if action.action == "press_enter" and declared in CONFIRMATION_EFFECT_KINDS else "data_mutation"
     # The current canonical parser stores the wire-level `effect` field as
     # `effect_kind`; retain the legacy target fallback for older persisted
     # action records without making it a second protocol authority.

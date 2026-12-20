@@ -16,7 +16,7 @@
 - 位置：`C:\Users\Administrator\AppData\Local\PhoneVisualAgent\connector`，不依赖开发工作树在运行时保持不变。
 - 运行用户：当前 Administrator，InteractiveToken、Limited，使用 pythonw.exe 隐藏运行。登录 Windows 后延迟 20 秒启动；不是登录前的 Session 0 服务。卖家控制端需要用户在同一交互桌面打开并保持展开；连接器不启动、停止、点击或重启 main.exe。
 - 异常退出后间隔 1 分钟重试，最多 999 次；任务无运行时长上限，允许电池模式，MultipleInstances=IgnoreNew。
-- 初始 SSH 读取失败由任务计划重试；运行中的 HTTPS 网络故障沿用 1～15 秒退避。认证/协议拒绝退出并记录固定错误码，不吞错继续执行。
+- 初始 SSH 读取失败由启动器自己重试（2 秒起、最长每 60 秒一次，直到连上）；2026-12-20 重启实测：任务计划没有在程序报错退出后重新启动它，上一行的 999 次重试不能依赖。运行中的 HTTPS 网络故障沿用 1～15 秒退避。认证/协议拒绝退出并记录固定错误码，不吞错继续执行。
 - 凭据通过既有 SSH 连接读取到进程内存；不进入参数、配置 JSON 或日志。日志只记录固定事件、HTTP 状态码或异常类型，256 KiB × 4 文件轮换。
 - 启动校验本地 REVISION 及远端实际 release 路径，避免新版服务和旧本机连接器未经验证地混用。未来升级需要配套更新固定发布版本。
 - 原 `poc/output/connector-live/windows.sqlite3` 通过 SQLite backup 复制到独立目录，保留全部 3,840 条交付记录、未知结果和防重放记录；完整性为 ok。旧账本保留备份用途，不再是当前运行账本。

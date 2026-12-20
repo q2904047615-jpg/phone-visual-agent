@@ -63,6 +63,7 @@ test('login persists on reload; logout failure is recoverable; logout and expiry
   await page.goto('http://account.test/?login=success');
   await page.locator('#accountStatus').getByText('已登录 · local-owner', { exact: true }).waitFor();
   assert.equal(new URL(page.url()).search, '');
+  assert.match(await page.locator('#accountDetail').innerText(), /有效至 20(29|30)年\d+月\d+日 \d\d:\d\d$/);
   await page.reload();
   await page.locator('#accountStatus').getByText('已登录 · local-owner', { exact: true }).waitFor();
   state.failLogout = true;

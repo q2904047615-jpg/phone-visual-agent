@@ -139,8 +139,10 @@ const confirmationWords = {
   financial_transaction: { what: "付款", verb: "付款" },
 };
 
+const WAITING_FOR_YES = "awaiting_effect_confirmation";
+
 function confirmationAsk(view) {
-  if (view?.status !== "awaiting_effect_confirmation") return null;
+  if (view?.status !== WAITING_FOR_YES) return null;
   return confirmationWords[view.effectPolicy.effectIds[0]] || { what: "执行这一步", verb: "执行" };
 }
 
@@ -244,7 +246,11 @@ function pagePauseRequest(path, body) {
 
 function activePagePauseSnapshot() {
   const view = sessionView();
-  const generic = view && !view.isTerminal
+  // The arm is still while a task waits for a yes, and the mail sends the user to
+  // another window, so closing this page leaves the question open. Once the yes is
+  // being carried out (busy) the task stops with its page again.
+  const waitingForYes = view?.status === WAITING_FOR_YES && !state.busy;
+  const generic = view && !view.isTerminal && !waitingForYes
     ? { sessionId: String(view.sessionId || ""), deviceId: String(view.deviceId || state.deviceId) }
     : null;
   const monitorStatus = String(state.luckyBagMonitorStatus || "");
@@ -2765,19 +2771,35 @@ async function stopTasks() {
   }
 }
 
-async function restoreActiveSession() {
-  const activeSessions = state.device.generic_supervised_execution?.active_sessions;
-  const active = Array.isArray(activeSessions)
-    ? activeSessions.find(item => String(item.device_id || "") === state.deviceId)
-    : null;
-  if (!active?.session_id) return;
+function activeSessions() {
+  const items = state.device.generic_supervised_execution?.active_sessions;
+  return Array.isArray(items) ? items : [];
+}
+
+// A page opened from the mail must show the phone that is waiting, not the last one used here.
+async function showPhoneWaitingForYes() {
+  if (activeSessions().some(item => String(item.device_id || "") === state.deviceId)) return;
+  const waiting = activeSessions().find(item => item.status === WAITING_FOR_YES);
+  const deviceId = String(waiting?.device_id || "");
+  if (!deviceId || !(state.device.devices || []).some(item => item.device_id === deviceId)) return;
+  state.deviceId = deviceId;
+  localStorage.setItem(devicePreferenceKey, deviceId);
+  state.lastTaskOutcome = readLastTaskOutcome(deviceId);
+  await refreshDevice();
+}
+
+async function restoreActiveSession({ waitingOnly = false } = {}) {
+  const active = activeSessions().find(item => String(item.device_id || "") === state.deviceId);
+  if (!active?.session_id || (waitingOnly && active.status !== WAITING_FOR_YES)) return;
   try {
     const response = await api(`/api/agent/generic-supervised/${active.session_id}`);
     state.supervisedSession = response.session;
     state.taskAttemptStatus = null;
     const restored = Protocol.adaptSession(response.session, { fallbackDeviceId: state.deviceId });
     state.sessionDeviceId = restored.deviceId || state.deviceId;
-    if (!restored.isTerminal && restored.status !== "paused" && !response.session?.pause_requested) {
+    // Pausing would void the question the user came here to answer.
+    if (!restored.isTerminal && !["paused", WAITING_FOR_YES].includes(restored.status)
+        && !response.session?.pause_requested) {
       try {
         const paused = await api(`/api/agent/generic-supervised/${encodeURIComponent(restored.sessionId)}/pause`, {
           method: "POST",
@@ -2824,7 +2846,7 @@ async function init() {
       || new URLSearchParams(window.location.search).get("fresh") === "1";
     // A browser refresh starts a fresh console view. The page-exit marker is
     // settled before rendering, then old runtime sessions are deliberately not
-    // restored into this page.
+    // restored into this page, except one that waits for the user's yes.
     clearLastTaskOutcome(state.deviceId);
     let session = await api("/api/session");
     state.token = session.token;
@@ -2852,7 +2874,12 @@ async function init() {
     accountMounted = true;
     if (!accountReady) return;
     await settlePageExitPause();
-    if (isBrowserReload && accountKey === 'local-org/local-owner') {
+    if (isBrowserReload) {
+      await refreshDevice();
+      await showPhoneWaitingForYes();
+      await restoreActiveSession({ waitingOnly: true });
+    }
+    if (isBrowserReload && !state.supervisedSession && accountKey === 'local-org/local-owner') {
       const reloadResult = await reloadApiAfterBrowserRefresh(session);
       session = reloadResult.session || session;
       state.token = session.token;
@@ -2864,10 +2891,15 @@ async function init() {
     await refreshDevice();
     if (!isBrowserReload) {
       await restoreLuckyBagMonitor();
-      if (!state.luckyBagMonitorId) await restoreActiveSession();
+      if (!state.luckyBagMonitorId) {
+        await showPhoneWaitingForYes();
+        await restoreActiveSession();
+      }
       if (!state.supervisedSession && !state.luckyBagMonitorId) await restoreCapabilityTrial();
     }
     render();
+    // On a phone the account panel fills the first screen; the question is what the user came for.
+    if (confirmationAsk(sessionView())) document.querySelector("#taskRunStatus")?.scrollIntoView({ block: "start" });
     refreshPreview();
     setInterval(refreshPreview, 700);
     setInterval(() => refreshDevice().catch(() => {}), 3000);

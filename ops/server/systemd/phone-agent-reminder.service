@@ -1,0 +1,21 @@
+[Unit]
+Description=Phone Agent mail when a task waits for the user
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+# Same alert channels as the health check. Restart this service after changing the file.
+EnvironmentFile=-/etc/phone-agent/alert.env
+ExecStart=/usr/bin/python3 /opt/phone-agent/state/maintenance/phone_agent_reminder.py
+SyslogIdentifier=phone-agent-reminder
+Restart=always
+RestartSec=10
+UMask=027
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

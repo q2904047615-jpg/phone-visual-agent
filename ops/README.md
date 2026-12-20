@@ -31,6 +31,7 @@ python ops/release.py rollback --name <发布名>  # 撤销某次发布，两边
 | `server/phone-agent-backup` | `/opt/phone-agent/state/maintenance/phone-agent-backup`（每天 02:15 备份） |
 | `poc/evals/production_backup.py` 等 | `/opt/phone-agent/state/maintenance/production-backup/` |
 | `server/phone_agent_health.py` | `/opt/phone-agent/state/maintenance/phone_agent_health.py`（每 5 分钟检查） |
+| `server/phone_agent_reminder.py` | `/opt/phone-agent/state/maintenance/phone_agent_reminder.py`（常驻，任务等用户确认时发提醒） |
 
 ## 健康检查和提醒
 
@@ -64,6 +65,18 @@ sudo python3 /opt/phone-agent/state/maintenance/phone_agent_health.py --test-ale
 ```
 
 两种都没配时，提醒只写进系统日志（`journalctl -u phone-agent-healthcheck`）。只看检查结果、不发提醒：`python3 /opt/phone-agent/state/maintenance/phone_agent_health.py --dry-run`。
+
+## 等用户确认的提醒
+
+任务停在发布、发送、登录或付款前等用户确认，满 1 分钟还没有回答，就发一条提醒，写明是几号手机、要做什么，并附上网站地址。同一个问题只发一次；同一任务再次来问会再发一条；发送失败每分钟重试。登录和付款任务不写任务原文，避免带出密码。
+
+它是单独的服务 `phone-agent-reminder`，只读任务库，不碰任务；收件人和通道跟健康检查共用 `alert.env`（所以所有成员的任务都提醒到同一个邮箱）。改过 `alert.env` 后要重启它：
+
+```
+sudo systemctl restart phone-agent-reminder
+```
+
+看它发过什么：`journalctl -u phone-agent-reminder`。只看现在有没有任务在等、不发提醒：`sudo -u ubuntu python3 /opt/phone-agent/state/maintenance/phone_agent_reminder.py --dry-run`。
 
 ## 异地备份
 

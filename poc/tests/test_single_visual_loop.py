@@ -13,6 +13,8 @@ from agent.domain.ui_scene import UIScene, UIElement
 from agent.domain.universal_action_controller import ResolvedSemanticAction
 from agent.infrastructure.generic_action_adapter import GenericActionExecutionResult, GenericSingleActionAdapter
 from agent.infrastructure import DeviceTaskRegistry, FileSystemAgentEvidenceStore
+from agent.infrastructure.sqlite_session_repository import SqliteAgentSessionRepository
+from test_ops_tools import reminder
 
 
 def scene(number, *, text=None, focused=True, app='notes'):
@@ -228,6 +230,40 @@ class WholeTaskLoopTests(LoopHarness):
                 loop.approve_effects(s,s.effect_confirmation_authority.scope())
                 self.assertEqual('succeeded',s.status)
                 self.assertEqual(4,s.physical_actions)
+
+    def test_a_second_yes_from_another_window_does_not_end_the_task(self):
+        loop,s,a=self.start([(scene(0),decision('tap_semantic',meaning='publish_content')),
+            (scene(1),decision('back')),(scene(2),decision())],goal='发一篇笔记')
+        scope=s.effect_confirmation_authority.scope()
+        loop.approve_effects(s,scope)
+        with self.assertRaisesRegex(RuntimeError,'已经在别的窗口确认过了'):
+            loop.approve_effects(s,scope)
+        self.assertEqual('awaiting_confirmation',s.status)
+        loop.run_autonomous_safe_loop(s)
+        self.assertEqual('succeeded',s.status)
+        self.assertEqual(['tap_semantic','back'],[x.action for x in a.calls])
+
+    def test_the_reminder_reads_a_waiting_task_from_the_real_task_database(self):
+        folder=Path(self.temp.name)/'runtime'
+        sessions=SqliteAgentSessionRepository(folder/'runtime.sqlite3')
+        self.addCleanup(sessions.close)
+        loop,s,_a=self.start([(scene(0),decision('home')),
+            (scene(1),decision('tap_semantic',meaning='publish_content')),
+            (scene(2),decision('tap_semantic',meaning='send_message')),(scene(3),decision())],goal='发一篇笔记并回复评论')
+        sessions.add(s)
+        self.assertEqual({},reminder.waiting_questions(folder))
+        asked=[]
+        loop.run_autonomous_safe_loop(s)
+        while s.status=='awaiting_effect_confirmation':
+            sessions.save(s)
+            (key,question),=reminder.waiting_questions(folder).items()
+            asked.append((key,question['reason'],question['effects'],question['goal']))
+            loop.approve_effects(s,s.effect_confirmation_authority.scope())
+        sessions.save(s)
+        self.assertEqual([('下一步会发布内容，需要用户先确认。',['publish_content'],'发一篇笔记并回复评论'),
+            ('下一步会发送消息或评论，需要用户先确认。',['send_message'],'发一篇笔记并回复评论')],[x[1:] for x in asked])
+        self.assertNotEqual(asked[0][0],asked[1][0])
+        self.assertEqual({},reminder.waiting_questions(folder))
 
     def test_effect_approval_can_be_consumed_without_executing_action(self):
         loop,s,a=self.start([(scene(0),decision('tap_semantic',meaning='authentication')),

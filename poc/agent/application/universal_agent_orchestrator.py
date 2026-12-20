@@ -17,6 +17,7 @@ from agent.application.planner import ModelAssistedPlanner, PlannerPort
 from agent.application.policy import PlatformPolicy
 from agent.application.verifier import PlatformVerifier
 from agent.application.orchestration_support import (
+    AlreadyAnsweredError,
     UniversalAgentOrchestratorError,
     _action_digest,
     _is_zero_action_stale_frame_fault,
@@ -531,6 +532,8 @@ class UniversalAgentOrchestrator:
                 result = self._confirm_one_locked(session, session.confirmation_authority.scope())
                 self._apply_pause_request(session)
                 return result
+        except AlreadyAnsweredError:
+            raise  # nothing was done, so the running task is not a failed one
         except Exception as exc:
             self._handle_operation_failure(session, exc)
             raise
@@ -542,7 +545,7 @@ class UniversalAgentOrchestrator:
         """Validate and consume the effect grant without executing the action."""
         authority = session.effect_confirmation_authority
         reject_if(session.status != 'awaiting_effect_confirmation' or authority is None
-            or authority.consumed, UniversalAgentOrchestratorError('当前没有等待用户确认的动作。'))
+            or authority.consumed, AlreadyAnsweredError('当前没有等待用户确认的动作，可能已经在别的窗口确认过了。'))
         requested = self._normalize_effect_confirmation(confirmation)
         if requested != authority.scope():
             authority.consumed = True

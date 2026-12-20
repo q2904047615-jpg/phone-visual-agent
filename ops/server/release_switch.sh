@@ -11,7 +11,7 @@ STATE=$ROOT/state
 MAINT=$STATE/maintenance
 PY=$ROOT/venv/bin/python
 ENVS="/etc/phone-agent/phone-agent-owner.env /etc/phone-agent/phone-agent-ingress.env"
-UNITS="phone-agent.service phone-agent-executor.service phone-agent-backup.service phone-agent-backup.timer phone-agent-healthcheck.service phone-agent-healthcheck.timer"
+UNITS="phone-agent.service phone-agent-executor.service phone-agent-backup.service phone-agent-backup.timer phone-agent-healthcheck.service phone-agent-healthcheck.timer phone-agent-reminder.service"
 
 die() { echo "ERROR: $*"; exit 1; }
 
@@ -71,18 +71,24 @@ install_ops() {  # $1 = release folder; maintenance scripts and systemd units fr
   install -o root -g root -m 644 "$rel/poc/evals/production_backup.py" "$rel/poc/evals/runtime_sqlite_backup.py" "$MAINT/production-backup/"
   install -o root -g root -m 755 "$rel/ops/server/phone-agent-backup" "$MAINT/phone-agent-backup"
   install -o root -g root -m 755 "$rel/ops/server/phone_agent_health.py" "$MAINT/phone_agent_health.py"
+  install -o root -g root -m 755 "$rel/ops/server/phone_agent_reminder.py" "$MAINT/phone_agent_reminder.py"
   install -d -o ubuntu -g ubuntu -m 750 "$STATE/health"
   for u in $UNITS; do install -o root -g root -m 644 "$rel/ops/server/systemd/$u" "/etc/systemd/system/$u"; done
   systemctl daemon-reload
+  # A missing reminder mail is no reason to take the website back to the old release.
+  systemctl enable --quiet phone-agent-reminder.service && systemctl restart phone-agent-reminder.service \
+    || echo "WARNING: phone-agent-reminder.service did not start; no mail when a task waits for a yes"
 }
 
 restore_ops() {  # $1 = backup folder made by switch
   local b=$1
   rm -rf "$MAINT" && tar -xzf "$b/maintenance.tgz" -C "$STATE"
   for u in $UNITS; do
-    if [ -f "$b/systemd/$u" ]; then cp -p "$b/systemd/$u" "/etc/systemd/system/$u"; fi
+    if [ -f "$b/systemd/$u" ]; then cp -p "$b/systemd/$u" "/etc/systemd/system/$u"
+    elif [ -f "/etc/systemd/system/$u" ]; then systemctl disable --now "$u"; rm -f "/etc/systemd/system/$u"; fi  # new in the undone release
   done
   systemctl daemon-reload
+  if [ -f "$b/systemd/phone-agent-reminder.service" ]; then systemctl restart phone-agent-reminder.service; fi
 }
 
 undo() {  # $1 = backup folder

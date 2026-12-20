@@ -1,6 +1,7 @@
 """Offline tests for the ops/ scripts: server health alerts, the off-site backup pull and the release tool."""
 from __future__ import annotations
 
+import contextlib
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
@@ -28,6 +29,7 @@ def load(relative: str, name: str):
 
 
 health = load("ops/server/phone_agent_health.py", "ops_phone_agent_health")
+reminder = load("ops/server/phone_agent_reminder.py", "ops_phone_agent_reminder")
 pull_backups = load("ops/windows/pull_backups.py", "ops_pull_backups")
 release = load("ops/release.py", "ops_release")
 
@@ -106,6 +108,54 @@ class HealthAlertTests(unittest.TestCase):
         self.assertEqual(["wecom", "mail"], health.channels({
             "ALERT_WECOM_WEBHOOK": "https://example.invalid/hook", "ALERT_SMTP_HOST": "smtp.example.invalid",
             "ALERT_SMTP_USER": "a@example.invalid", "ALERT_SMTP_PASSWORD": "p", "ALERT_EMAIL_TO": "b@example.invalid"}))
+
+
+class ReminderTests(unittest.TestCase):
+    QUESTION = {"device_id": "device-local-02", "goal": "发一篇笔记", "effects": ["publish_content"],
+                "reason": "下一步会发布内容，需要用户先确认。"}
+
+    def test_one_mail_per_question_and_none_for_a_quick_answer(self):
+        sent, watch = [], reminder.Reminder({})
+        first = {"s:1:a": self.QUESTION}
+        self.assertFalse(watch.step(first, 1000.0, sent.append))
+        self.assertFalse(watch.step({}, 1030.0, sent.append))  # answered within the minute
+        self.assertFalse(watch.step(first, 2000.0, sent.append))
+        self.assertTrue(watch.step(first, 2000.0 + reminder.GRACE, sent.append))
+        self.assertFalse(watch.step(first, 90000.0, sent.append))
+        self.assertEqual(1, len(sent))
+        # A restart remembers what was sent; the next question of the same task gets its own mail.
+        watch = reminder.Reminder(watch.sent)
+        self.assertFalse(watch.step(first, 91000.0, sent.append))
+        self.assertFalse(watch.step(first, 92000.0, sent.append))
+        second = {"s:2:b": self.QUESTION}
+        self.assertTrue(watch.step(second, 93000.0, sent.append))  # forgets the answered one
+        self.assertTrue(watch.step(second, 93000.0 + reminder.GRACE, sent.append))
+        self.assertEqual((2, {"s:2:b"}), (len(sent), set(watch.sent)))
+
+    def test_a_failed_mail_is_tried_again_after_a_pause(self):
+        def refuse(_text):
+            raise OSError("mail server unreachable")
+        watch, sent, start = reminder.Reminder({}), [], 1000.0 + reminder.GRACE
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            watch.step({"k": self.QUESTION}, 1000.0, refuse)
+            self.assertFalse(watch.step({"k": self.QUESTION}, start, refuse))
+            self.assertFalse(watch.step({"k": self.QUESTION}, start + 10, sent.append))
+        self.assertIn("mail server unreachable", log.getvalue())
+        self.assertEqual([], sent)
+        self.assertTrue(watch.step({"k": self.QUESTION}, start + reminder.RETRY_EVERY, sent.append))
+        self.assertEqual(1, len(sent))
+
+    def test_mail_names_the_phone_and_hides_the_goal_of_a_login_or_payment(self):
+        text = reminder.compose(self.QUESTION)
+        self.assertEqual("【手机自动点击器】2 号手机在等你确认", text.splitlines()[0])
+        for part in ("下一步会发布内容", "任务：发一篇笔记", reminder.SITE_URL):
+            self.assertIn(part, text)
+        long_goal = reminder.compose({**self.QUESTION, "goal": "第一行\n" + "字" * 300})
+        self.assertIn("任务：第一行 字", long_goal)
+        self.assertIn("…", long_goal)
+        for effect in ("authentication", "financial_transaction"):
+            private = reminder.compose({**self.QUESTION, "effects": [effect], "goal": "用密码 abc123 登录"})
+            self.assertNotIn("abc123", private)
 
 
 class FakeServer:

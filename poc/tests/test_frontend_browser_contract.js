@@ -777,7 +777,7 @@ test("browser requests versioned task-status assets instead of stale cached URLs
   const server = createServer();
   const { browser } = await launchFixturePage(server);
   try {
-    assert.ok(requests.assets.includes("/assets/app.js?v=20261219-confirm-publish-v1"));
+    assert.ok(requests.assets.includes("/assets/app.js?v=20261220-waiting-survives-v1"));
     assert.ok(requests.assets.includes("/assets/protocol_adapter.js?v=20261219-confirm-publish-v1"));
     assert.ok(requests.assets.includes("/assets/styles.css?v=20261219-confirm-publish-v1"));
     assert.equal(requests.assets.includes("/assets/app.js"), false);
@@ -1212,6 +1212,59 @@ test("publishing waits for a yes, shows the typed text, then the task carries on
     assert.deepEqual(called.approve[0].confirmation.effect_ids, ["publish_content"]);
     assert.equal(called.auto, 1);
     assert.doesNotMatch(await page.title(), /等你确认/);
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test("a waiting task survives closing, refreshing and opening the page elsewhere", { timeout: 60000 }, async () => {
+  Object.values(requests).forEach(items => { items.length = 0; });
+  const waiting = publishSession();
+  waiting.device_id = waiting.effect_confirmation_scope.device_id = "phone-02";
+  const server = createServer({
+    reloadSupported: true,
+    devices: ["phone-01", "phone-02"].map(device_id => ({ device_id, verified_actions: ["tap_semantic"] })),
+    activeSessions: [{ session_id: waiting.session_id, device_id: "phone-02", status: waiting.status }],
+    restoredSessions: { [waiting.session_id]: waiting },
+  });
+  // The page was last used for phone-01; the mail is about phone-02.
+  const { browser, page } = await launchFixturePage(server);
+  const showsQuestion = async target => {
+    await target.locator("#sessionBadge").getByText("等你确认").waitFor({ timeout: 10000 });
+    assert.equal(await target.locator("#deviceId").inputValue(), "phone-02");
+    assert.equal(await target.locator("#reviewAction").innerText(), "查看并确认发布");
+    assert.equal(await target.locator("#reviewAction").isEnabled(), true);
+  };
+  try {
+    await showsQuestion(page);
+    await page.reload();
+    await showsQuestion(page);
+    const address = page.url();
+    const second = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await second.goto(address);
+    await showsQuestion(second);
+    // A phone shows the question without the user scrolling past the account panel.
+    await second.waitForFunction(() => {
+      const box = document.querySelector("#reviewAction").getBoundingClientRect();
+      return box.top > 0 && box.bottom < window.innerHeight;
+    }, null, { timeout: 5000 });
+    await second.goto("about:blank");
+    await page.goto("about:blank");
+    await page.waitForTimeout(500);
+    assert.deepEqual([requests.pause, requests.cancel], [[], []]);
+
+    // While the yes is being carried out, closing the page stops the task as before.
+    await page.goto(address);
+    await showsQuestion(page);
+    await page.route("**/approve-effect", () => {});
+    await page.locator("#reviewAction").click();
+    await page.locator("#confirmRiskAction").click();
+    await page.waitForTimeout(300);
+    await page.goto("about:blank");
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.deepEqual(requests.cancel, [{ device_id: "phone-02" }]);
   } finally {
     await browser.close();
     server.closeAllConnections();

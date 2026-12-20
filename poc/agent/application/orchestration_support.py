@@ -12,6 +12,10 @@ class UniversalAgentOrchestratorError(RuntimeError):
     pass
 
 
+class AlreadyAnsweredError(UniversalAgentOrchestratorError):
+    """A yes to a question that is no longer open, for example one answered in another window."""
+
+
 _STALE_FRAME_FAILURE_PREFIXES = (
     '确认时前台 App 已变化',
     '确认时页面已变化',

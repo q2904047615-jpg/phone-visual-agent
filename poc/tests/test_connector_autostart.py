@@ -1,6 +1,7 @@
 """Offline launch failures must not import hardware or disclose credentials."""
 import importlib.util
 import json
+import logging
 from pathlib import Path
 import subprocess
 import tempfile
@@ -33,6 +34,30 @@ class ConnectorAutostartTests(unittest.TestCase):
         with patch.object(launcher.subprocess,'run',return_value=subprocess.CompletedProcess([],255,'sentinel-secret','private stderr')):
             with self.assertRaisesRegex(launcher.StartupError,'^credential_loading_failed$'):
                 launcher.load_credential(self.config())
+
+    def test_start_waits_for_the_network_after_boot(self):
+        down = subprocess.CompletedProcess([], 255, '', 'private stderr')
+        slow = subprocess.TimeoutExpired('ssh', 25, output='sentinel-secret')
+        up = subprocess.CompletedProcess([], 0, json.dumps({'secret': 'sentinel-secret', 'release': '/release/approved'}), '')
+        with patch.object(launcher.subprocess, 'run', side_effect=[down, slow] + [down] * 5 + [up]), \
+                patch.object(launcher.time, 'sleep') as sleep, \
+                self.assertLogs('connector-wait-test', 'INFO') as logs:
+            secret = launcher.wait_for_credential(self.config(), logging.getLogger('connector-wait-test'))
+        self.assertEqual('sentinel-secret', secret)
+        self.assertEqual([2, 4, 8, 16, 32, 60, 60], [call.args[0] for call in sleep.call_args_list])
+        # One line when it starts waiting and one when it gets through. Never ERROR: ops/release.py reads that as a failed start.
+        self.assertEqual(['WARNING:connector-wait-test:credential_loading_failed retrying',
+                          'INFO:connector-wait-test:credential_loaded'], logs.output)
+
+    def test_wrong_release_or_empty_credential_is_not_retried(self):
+        for payload in ({'secret': 'sentinel-secret', 'release': '/release/new'}, {'secret': '', 'release': '/release/approved'}):
+            answer = subprocess.CompletedProcess([], 0, json.dumps(payload), '')
+            with self.subTest(payload=payload), patch.object(launcher.subprocess, 'run', return_value=answer) as run, \
+                    patch.object(launcher.time, 'sleep') as sleep:
+                with self.assertRaises(launcher.StartupError):
+                    launcher.wait_for_credential(self.config(), None)
+                run.assert_called_once()
+                sleep.assert_not_called()
 
     def test_bad_local_release_stops_before_loading_credential(self):
         with tempfile.TemporaryDirectory() as directory:

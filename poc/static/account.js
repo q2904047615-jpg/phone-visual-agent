@@ -14,7 +14,7 @@ window.AgentAccount = {
       const signedIn = Boolean(current?.authenticated);
       status.textContent = signedIn ? `已登录 · ${current.session.user_id}` : '未登录';
       detail.textContent = signedIn
-        ? `组织：${current.session.organization_id} · 有效至 ${new Date(current.session.expires_at).toLocaleTimeString()}`
+        ? `组织：${current.session.organization_id} · 有效至 ${new Date(current.session.expires_at).toLocaleString('zh-CN', { dateStyle: 'long', timeStyle: 'short', hourCycle: 'h23' })}`
         : current?.github_available ? '登录以使用网站账号' : 'GitHub 登录尚未配置';
       login.hidden = signedIn;
       login.disabled = busy || !current?.github_available;
